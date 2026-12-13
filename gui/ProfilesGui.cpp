@@ -783,6 +783,16 @@ namespace ProfilesGui {
             ImGui::EndMenu();
             return;
         }
+        enum class DeviceActionKind { Assign, Forget };
+        struct PendingDeviceAction {
+            DeviceActionKind kind;
+            uint16_t vendor = 0;
+            uint16_t product = 0;
+            std::string profile;
+            std::vector<std::string> settings;
+        };
+        std::optional<PendingDeviceAction> action;
+
         if (!view.lines_problem.empty())
             ImGui::TextColored(Warning, "%s", view.lines_problem.c_str());
         if (view.status->mice.empty() && view.touchpads.empty())
@@ -802,22 +812,25 @@ namespace ProfilesGui {
                              shared->profile
                        : std::string("Default");
             if (ImGui::MenuItem(fallback.c_str(), nullptr, current.empty()) && own)
-                Forget(mouse.vendor, mouse.product);
+                action = PendingDeviceAction{DeviceActionKind::Forget, mouse.vendor, mouse.product, {}, {}};
             ImGui::SetItemTooltip(shared ? "Share the receiver's settings with its other mice"
                                          : "Use the default settings");
             for (const auto &[name, params] : view.files) {
                 if (ImGui::MenuItem(name.c_str(), nullptr, current == name))
-                    Assign(mouse.vendor, mouse.product, name, own && !own->disabled() ? LineSettings(*own)
-                                                                                    : std::vector<std::string>{});
+                    action = PendingDeviceAction{
+                        DeviceActionKind::Assign, mouse.vendor, mouse.product, name,
+                        own && !own->disabled() ? LineSettings(*own) : std::vector<std::string>{}};
                 ImGui::SetItemTooltip("Use this profile");
             }
             if (ImGui::MenuItem("Disabled", nullptr, current == Profiles::Disabled))
-                Assign(mouse.vendor, mouse.product, Profiles::Disabled, {});
+                action = PendingDeviceAction{
+                    DeviceActionKind::Assign, mouse.vendor, mouse.product, Profiles::Disabled, {}};
             ImGui::SetItemTooltip("Driver leaves this mouse alone");
             ImGui::Separator();
             if (!own && shared && !shared->disabled()) {
                 if (ImGui::MenuItem("Give this mouse its own line"))
-                    Assign(mouse.vendor, mouse.product, shared->profile, LineSettings(*shared));
+                    action = PendingDeviceAction{
+                        DeviceActionKind::Assign, mouse.vendor, mouse.product, shared->profile, LineSettings(*shared)};
                 ImGui::SetItemTooltip("Stop sharing the receiver's settings");
             }
             const Profiles::DeviceLine *timed = own ? own : shared;
@@ -851,28 +864,38 @@ namespace ProfilesGui {
             ImGui::SetItemTooltip("A mouse in devices.conf that is not connected");
             if (open) {
                 if (ImGui::MenuItem("Forget"))
-                    Forget(line.vendor, line.product);
+                    action = PendingDeviceAction{DeviceActionKind::Forget, line.vendor, line.product, {}, {}};
                 ImGui::SetItemTooltip("Remove this mouse's line");
                 ImGui::EndMenu();
             }
         }
         ImGui::EndMenu();
+
+        if (action) {
+            if (action->kind == DeviceActionKind::Forget)
+                Forget(action->vendor, action->product);
+            else
+                Assign(action->vendor, action->product, action->profile, action->settings);
+        }
     }
 
     void ProfilePicker(const Parameters &current, const Load &load) {
         std::string preview = TargetLabel(editing_profile);
+        std::optional<std::string> switch_target;
         if (ImGui::BeginCombo("##Profile", preview.c_str())) {
             if (ImGui::Selectable(TargetLabel("").c_str(), EditingDefault()) && !EditingDefault())
-                RequestSwitch("", load);
+                switch_target = "";
             ImGui::SetItemTooltip("Edit the default config");
             for (const std::string &name : view.names) {
                 if (ImGui::Selectable(TargetLabel(name).c_str(), name == editing_profile) && name != editing_profile)
-                    RequestSwitch(name, load);
+                    switch_target = name;
                 ImGui::SetItemTooltip("Edit this profile");
             }
             ImGui::EndCombo();
         }
         ImGui::SetItemTooltip("What you edit: the default or a saved profile");
+        if (switch_target)
+            RequestSwitch(*switch_target, load);
 
         if (view.status) {
             bool loaded = EditingDefault() || view.status->profiles.count(editing_profile);
@@ -906,6 +929,7 @@ namespace ProfilesGui {
 
     void ModeProfiles(AccelMode mode, const Load &load) {
         bool listed = false;
+        std::optional<std::string> switch_target;
         for (const auto &[name, params] : view.files) {
             if (params.accelMode != mode)
                 continue;
@@ -919,13 +943,15 @@ namespace ProfilesGui {
             ImGui::Bullet();
             ImGui::SameLine();
             if (ImGui::Selectable(name.c_str(), editing) && !editing)
-                RequestSwitch(name, load);
+                switch_target = name;
             ImGui::PopStyleColor(4);
             ImGui::SetItemTooltip(editing ? "Being edited" : "Open this saved profile");
             ImGui::Unindent(14);
         }
         if (listed)
             ImGui::Dummy(ImVec2(0, 6));
+        if (switch_target)
+            RequestSwitch(*switch_target, load);
     }
 
     bool ModeExtras(Parameters &params) {

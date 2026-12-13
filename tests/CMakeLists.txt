@@ -104,3 +104,35 @@ add_dependencies(YeetMouseTests yeetmoused)
 target_compile_definitions(YeetMouseTests PRIVATE YEETMOUSED_BIN="$<TARGET_FILE:yeetmoused>")
 # ctest runs the suite like everyone else does.
 add_test(NAME YeetMouseTests COMMAND YeetMouseTests)
+
+add_executable(YeetMouseGuiTests
+        GuiTests.cpp
+        ../gui/ProfilesGui.cpp
+        ../gui/Profiles.cpp
+        ../gui/ConfigHelper.cpp
+        ../gui/DriverHelper.cpp
+        ../gui/FunctionHelper.cpp
+        ../gui/CustomCurve.cpp
+        ../gui/RawAccel.cpp
+        ../gui/External/ImGui/imgui.cpp
+        ../gui/External/ImGui/imgui_draw.cpp
+        ../gui/External/ImGui/imgui_tables.cpp
+        ../gui/External/ImGui/imgui_widgets.cpp
+        ../driver/accel_modes.c
+        ../driver/profile_table.c
+        ../daemon/packet.c
+        ../core/yeetcore.c
+        ../core/params.c)
+
+target_compile_definitions(YeetMouseGuiTests PRIVATE
+        TEST_ENV
+        YEETMOUSE_TEST_PATHS
+        SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}/scratch"
+        YEETMOUSED_BIN="$<TARGET_FILE:yeetmoused>")
+target_compile_options(YeetMouseGuiTests PRIVATE -funsigned-char)
+target_include_directories(YeetMouseGuiTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../gui
+        ${CMAKE_CURRENT_SOURCE_DIR}/../gui/External)
+add_dependencies(YeetMouseGuiTests yeetmoused)
+add_test(NAME YeetMouseGuiTests COMMAND YeetMouseGuiTests)

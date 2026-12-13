@@ -214,6 +214,11 @@ The audit of the GUI found and this port fixes:
   only watched `POLLIN` spun forever after the dialog was done.
 - **Dropped files speak up**: a file that cannot be opened or parsed now
   says so in the GUI instead of only on stderr.
+- **Profile clicking and switching UAF fixed**: `ModeProfiles`, `ProfilePicker`,
+  and `DevicesMenu` no longer call `Refresh(true)` (`view = std::move(next)`)
+  while still iterating `view.files`, `view.names`, `view.lines`, or
+  `view.status->mice`; actions run after the loop finishes, covered under
+  ASan+UBSan by `YeetMouseGuiTests`.
 - **Daemon errors and backend label clarity**: with the module absent
   and the daemon stopped, the status line reads "yeetmoused is not
   running" (and the launch modal explains), Apply/Save/Reset stay

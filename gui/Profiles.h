@@ -15,11 +15,19 @@
 #include "RawAccel.h"
 
 namespace Profiles {
+#ifdef YEETMOUSE_TEST_PATHS
+    inline std::filesystem::path Root = "/etc/yeetmouse";
+    inline const char *const DevicePath = "/dev/yeetmouse";
+    inline const char *const Disabled = "disabled";
+    inline const char *const DefaultFile = "default.conf";
+    inline std::filesystem::path DefaultPath = Root / DefaultFile;
+#else
     inline const std::filesystem::path Root = "/etc/yeetmouse";
     inline const char *const DevicePath = "/dev/yeetmouse";
     inline const char *const Disabled = "disabled";
     inline const char *const DefaultFile = "default.conf";
     inline const std::filesystem::path DefaultPath = Root / DefaultFile;
+#endif
 
     /* yeetmoused, the userspace daemon, owns the live configuration when its
      * socket is there; the kernel module's sysfs parameters and
