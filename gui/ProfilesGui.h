@@ -34,6 +34,14 @@ namespace ProfilesGui {
 
     void SaveEdited(const Parameters &edited);
 
+    void SaveMenu(const Parameters &edited, const Load &load);
+
+    void OpenSaveMenu();
+
+    void HoverHint(const char *fmt, ...);
+
+    void TooltipAbove(const char *fmt, ...);
+
     void ResetEdited(const Load &load);
 
     void StatusBar(const std::string &edit_problem);

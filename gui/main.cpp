@@ -1,4 +1,5 @@
 #include <ImGui/imgui.h>
+#include <algorithm>
 #include <array>
 #include "CustomCurve.h"
 #include "gui.h"
@@ -92,25 +93,25 @@ static int OnGui() {
         Parameters imported_params;
         if (ImGui::BeginMenu("File")) {
             bool importing = ImGui::BeginMenu("Import");
-            ImGui::SetItemTooltip("Load settings from a file");
+            ProfilesGui::HoverHint("Load settings from a file");
             if (importing) {
                 if (ImGui::MenuItem("YeetMouse config...") &&
                     ConfigHelper::ImportFile(LUT_user_data, imported_params))
                     LoadIntoEditor(imported_params);
-                ImGui::SetItemTooltip("Load a YeetMouse config or config.h into the editor");
+                ProfilesGui::HoverHint("Load a YeetMouse config or config.h into the editor");
                 ProfilesGui::RawAccelImports(load_into_editor);
                 ImGui::EndMenu();
             }
             bool exporting = ImGui::BeginMenu("Export");
-            ImGui::SetItemTooltip("Save settings to a file");
+            ProfilesGui::HoverHint("Save settings to a file");
             if (exporting) {
                 ImGui::BeginDisabled(!valid);
                 if (ImGui::MenuItem("YeetMouse config..."))
                     ConfigHelper::ExportPlainText(params[selected_mode], true);
-                ImGui::SetItemTooltip("%s", valid ? "Export settings as a YeetMouse config file" : invalid);
+                ProfilesGui::HoverHint("%s", valid ? "Export settings as a YeetMouse config file" : invalid);
                 if (ImGui::MenuItem("config.h (legacy)..."))
                     ConfigHelper::ExportConfig(params[selected_mode], true);
-                ImGui::SetItemTooltip("%s", valid ? "Export C header for compile-time driver builds" : invalid);
+                ProfilesGui::HoverHint("%s", valid ? "Export C header for compile-time driver builds" : invalid);
                 ImGui::EndDisabled();
                 ProfilesGui::RawAccelExports(params[selected_mode]);
                 ImGui::EndMenu();
@@ -122,11 +123,11 @@ static int OnGui() {
             if (ImGui::MenuItem("Copy settings"))
                 ImGui::SetClipboardText(ConfigHelper::ExportPlainText(params[selected_mode], false).c_str());
             ImGui::EndDisabled();
-            ImGui::SetItemTooltip("%s", valid ? "Copy settings as YeetMouse config text" : invalid);
+            ProfilesGui::HoverHint("%s", valid ? "Copy settings as YeetMouse config text" : invalid);
             if (ImGui::MenuItem("Paste settings") &&
                 ConfigHelper::ImportClipboard(LUT_user_data, ImGui::GetClipboardText(), imported_params))
                 LoadIntoEditor(imported_params);
-            ImGui::SetItemTooltip("Load YeetMouse config text from clipboard");
+            ProfilesGui::HoverHint("Load YeetMouse config text from clipboard");
             ImGui::EndMenu();
         }
         ProfilesGui::ViewMenu();
@@ -1273,8 +1274,7 @@ static int OnGui() {
 
         ImGui::SetWindowFontScale(1.2f);
         auto explain = [&](const char *done) {
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s", !blocked.empty() ? blocked.c_str() : done);
+            ProfilesGui::TooltipAbove("%s", !blocked.empty() ? blocked.c_str() : done);
         };
         float third = avail.x / 3 - (ImGui::GetStyle().ItemSpacing.x * 2);
         auto colored = [](bool active, float hue, const char *label, ImVec2 size) {
@@ -1293,10 +1293,9 @@ static int OnGui() {
         bool can_reset = ProfilesGui::Unavailable().empty() && !ProfilesGui::Saved();
         if (colored(can_reset, 0.975f, "Reset", {third, -1}))
             ProfilesGui::ResetEdited(LoadIntoEditor);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", !ProfilesGui::Unavailable().empty() ? ProfilesGui::Unavailable().c_str()
-                                      : can_reset                        ? "Discard edits and reload saved file"
-                                                                         : "Matches saved file");
+        ProfilesGui::TooltipAbove("%s", !ProfilesGui::Unavailable().empty() ? ProfilesGui::Unavailable().c_str()
+                                        : can_reset                        ? "Discard edits and reload saved file"
+                                                                           : "Matches saved file");
 
         ImGui::SameLine();
 
@@ -1309,9 +1308,18 @@ static int OnGui() {
         ImGui::SameLine();
 
         bool can_save = blocked.empty() && !ProfilesGui::Saved();
-        if (colored(can_save, 0.3f, "Save", {-1, -1}))
+        const float drop_w = ImGui::GetFrameHeight() + 6.0f;
+        const float save_w = std::max(40.0f, ImGui::GetContentRegionAvail().x - drop_w - ImGui::GetStyle().ItemSpacing.x);
+        if (colored(can_save, 0.3f, "Save", {save_w, -1}))
             ProfilesGui::SaveEdited(edited);
         explain(can_save ? "Save to disk and apply to backend" : "No unsaved changes");
+
+        ImGui::SameLine();
+        if (colored(blocked.empty(), can_save ? 0.3f : 0.58f, "...##SaveMore", {drop_w, -1}))
+            ProfilesGui::OpenSaveMenu();
+        ProfilesGui::TooltipAbove("%s", !blocked.empty() ? blocked.c_str()
+                                                         : "Save as a new profile or overwrite another profile");
+        ProfilesGui::SaveMenu(edited, LoadIntoEditor);
 
         ImGui::SetWindowFontScale(1.f);
     } else

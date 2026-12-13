@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cstdarg>
+#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -62,6 +64,7 @@ namespace ProfilesGui {
         bool open_device_settings = false;
         bool show_raw_accel = false;
         bool confirm_overwrite = false;
+        std::string hover_hint;
         std::string save_as_problem;
         Profiles::DeviceLine device_settings;
         std::string device_settings_title;
@@ -81,6 +84,14 @@ namespace ProfilesGui {
                 ImGui::PopTextWrapPos();
                 ImGui::EndTooltip();
             }
+        }
+
+        void SetMenuHintV(const char *fmt, va_list args) {
+            if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+                return;
+            char buf[512];
+            std::vsnprintf(buf, sizeof(buf), fmt, args);
+            hover_hint = buf;
         }
 
         const char *ShortProblem() {
@@ -414,6 +425,55 @@ namespace ProfilesGui {
             }
         }
 
+        void SaveIntoTarget(const Parameters &edited, const std::string &target, const Load &load) {
+            try {
+                Profiles::SetupLock lock(Profiles::Root);
+                std::optional<std::string> refusal =
+                    target.empty() ? Profiles::DefaultRefusal(edited) : Profiles::DriverRefusal(edited, target);
+                if (refusal)
+                    throw Profiles::Refused(*refusal);
+                if (target.empty())
+                    Profiles::SaveFile(Profiles::DefaultPath, ConfigHelper::ExportPlainText(edited, false));
+                else
+                    Profiles::SaveProfile(Profiles::Root, target, edited);
+                editing_profile = target;
+                try {
+                    MakeLive(edited);
+                } catch (const Profiles::Refused &refused) {
+                    Message(std::string("Saved, but the driver did not take it: ") + refused.what());
+                }
+                SwitchTo(target, load);
+            } catch (const Profiles::Refused &refused) {
+                Message(std::string("Not saved: ") + refused.what());
+            }
+        }
+
+        void SaveToOtherItems(const Parameters &edited, const Load &load) {
+            if (ImGui::MenuItem("Save as new profile...")) {
+                profile_name[0] = '\0';
+                save_as_problem.clear();
+                confirm_overwrite = false;
+                open_new_profile = true;
+            }
+            HoverHint("Save these settings under a new profile name");
+            if (ImGui::BeginMenu("Save into existing")) {
+                if (!EditingDefault()) {
+                    if (ImGui::MenuItem("Default"))
+                        SaveIntoTarget(edited, "", load);
+                    HoverHint("Overwrite Default with the current editor settings");
+                }
+                for (const std::string &name : view.names) {
+                    if (name == editing_profile)
+                        continue;
+                    if (ImGui::MenuItem(name.c_str()))
+                        SaveIntoTarget(edited, name, load);
+                    HoverHint("Overwrite \"%s\" with the current editor settings", name.c_str());
+                }
+                ImGui::EndMenu();
+            }
+            HoverHint("Save the current editor settings into Default or another profile");
+        }
+
         std::string TargetLabel(const std::string &target) {
             std::string label = target.empty() ? "Default" : target;
             if (!target.empty() && view.broken.count(target))
@@ -496,7 +556,7 @@ namespace ProfilesGui {
         void TouchpadMenu(const Profiles::ConnectedMouse &mouse, const std::string &id) {
             static std::map<std::string, std::pair<bool, std::optional<double>>> known;
             bool open = ImGui::BeginMenu((mouse.name + " (" + id + "): touchpad").c_str());
-            ImGui::SetItemTooltip("Apply a curve to this touchpad via KWin");
+            HoverHint("Apply a curve to this touchpad via KWin");
             if (!open)
                 return;
             if (ImGui::IsWindowAppearing() || !known.count(mouse.event))
@@ -505,11 +565,11 @@ namespace ProfilesGui {
             const auto &[kwin, resolution] = known[mouse.event];
             if (!kwin) {
                 ImGui::TextDisabled("Touchpad curves unsupported by KWin");
-                ImGui::SetItemTooltip("Requires KWin 6.9 or custom acceleration patch (MR 6937)");
+                HoverHint("Requires KWin 6.9 or custom acceleration patch (MR 6937)");
             } else {
                 if (!resolution) {
                     ImGui::TextDisabled("Touchpad resolution unavailable");
-                    ImGui::SetItemTooltip("Recorded by yeetmouse.service at boot");
+                    HoverHint("Recorded by yeetmouse.service at boot");
                 } else {
                     for (const auto &[name, params] : view.files) {
                         if (ImGui::MenuItem((name + " curve").c_str())) {
@@ -520,7 +580,7 @@ namespace ProfilesGui {
                                 Message(refused.what());
                             }
                         }
-                        ImGui::SetItemTooltip("Apply this profile's curve to the touchpad via KWin");
+                        HoverHint("Apply this profile's curve to the touchpad via KWin");
                     }
                 }
                 ImGui::Separator();
@@ -532,8 +592,8 @@ namespace ProfilesGui {
                             Message(refused.what());
                         }
                     }
-                    ImGui::SetItemTooltip(adaptive ? "Restore KWin adaptive acceleration"
-                                                   : "Restore KWin flat (unaccelerated) profile");
+                    HoverHint(adaptive ? "Restore KWin adaptive acceleration"
+                                       : "Restore KWin flat (unaccelerated) profile");
                 }
             }
             ImGui::EndMenu();
@@ -590,6 +650,7 @@ namespace ProfilesGui {
     }
 
     void Frame(const Parameters &edited) {
+        hover_hint.clear();
         Refresh(false);
         Clock::time_point now = Clock::now();
         if (now - edited_checked < std::chrono::milliseconds(100))
@@ -681,6 +742,45 @@ namespace ProfilesGui {
         SyncEditedState(shown);
     }
 
+    void HoverHint(const char *fmt, ...) {
+        va_list args;
+        va_start(args, fmt);
+        SetMenuHintV(fmt, args);
+        va_end(args);
+    }
+
+    void TooltipAbove(const char *fmt, ...) {
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+            return;
+        char buf[512];
+        va_list args;
+        va_start(args, fmt);
+        std::vsnprintf(buf, sizeof(buf), fmt, args);
+        va_end(args);
+        if (buf[0] == '\0')
+            return;
+        ImVec2 min = ImGui::GetItemRectMin();
+        ImVec2 vp = ImGui::GetMainViewport()->WorkPos;
+        ImVec2 vs = ImGui::GetMainViewport()->WorkSize;
+        float x = std::clamp(min.x, vp.x + 8.0f, vp.x + vs.x - 220.0f);
+        ImGui::SetNextWindowPos(ImVec2(x, min.y - 6.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+        if (ImGui::BeginTooltip()) {
+            ImGui::TextUnformatted(buf);
+            ImGui::EndTooltip();
+        }
+    }
+
+    void OpenSaveMenu() {
+        ImGui::OpenPopup("SaveMenu");
+    }
+
+    void SaveMenu(const Parameters &edited, const Load &load) {
+        if (!ImGui::BeginPopup("SaveMenu"))
+            return;
+        SaveToOtherItems(edited, load);
+        ImGui::EndPopup();
+    }
+
     void StatusBar(const std::string &edit_problem) {
         ImGui::AlignTextToFramePadding();
         /* The window has no scrollbar, so text that cannot fit is elided
@@ -700,22 +800,26 @@ namespace ProfilesGui {
             WrappedTooltip(tip);
             ImGui::SameLine(0, 24);
         };
-        if (!view.status) {
-            item(Warning, ShortProblem(), view.problem);
+        if (!hover_hint.empty()) {
+            item(Accent, hover_hint, "");
         } else {
-            const Profiles::Backend::Info backend = Profiles::Backend::Describe();
-            item(Good, backend.status_label, backend.status_tip);
-            std::string active_label = "Editing: " + TargetLabel(editing_profile);
-            item(Muted, active_label, "Profile open in the editor");
-            if (!view.status->claims.empty())
-                item(Notice, "Override: " + view.status->claims.back(),
-                     "Forces this profile while the process runs");
-            if (view.status->defaultRefused)
-                item(Warning, "Default rejected",
-                     *view.status->defaultRefused + "; keeping previous default");
+            if (!view.status) {
+                item(Warning, ShortProblem(), view.problem);
+            } else {
+                const Profiles::Backend::Info backend = Profiles::Backend::Describe();
+                item(Good, backend.status_label, backend.status_tip);
+                std::string active_label = "Editing: " + TargetLabel(editing_profile);
+                item(Muted, active_label, "Profile open in the editor");
+                if (!view.status->claims.empty())
+                    item(Notice, "Override: " + view.status->claims.back(),
+                         "Forces this profile while the process runs");
+                if (view.status->defaultRefused)
+                    item(Warning, "Default rejected",
+                         *view.status->defaultRefused + "; keeping previous default");
+            }
+            if (!edit_problem.empty())
+                item(Warning, edit_problem, "Fix this before applying or saving");
         }
-        if (!edit_problem.empty())
-            item(Warning, edit_problem, "Fix this before applying or saving");
         ImGui::NewLine();
     }
 
@@ -723,7 +827,7 @@ namespace ProfilesGui {
         if (!ImGui::BeginMenu("View"))
             return;
         ImGui::Checkbox("Raw Accel options", &show_raw_accel);
-        ImGui::SetItemTooltip("Show extra Raw Accel timing, smoothing, and cap options");
+        HoverHint("Show extra Raw Accel timing, smoothing, and cap options");
         ImGui::EndMenu();
     }
 
@@ -744,7 +848,7 @@ namespace ProfilesGui {
                 }
             }
         }
-        ImGui::SetItemTooltip("Load a single Raw Accel profile into the editor");
+        HoverHint("Load a single Raw Accel profile into the editor");
 
         if (ImGui::MenuItem("Raw Accel profiles & devices...")) {
             if (auto path = ConfigHelper::ChooseFile("Select a Raw Accel settings.json", false)) {
@@ -769,7 +873,7 @@ namespace ProfilesGui {
                 Refresh(true);
             }
         }
-        ImGui::SetItemTooltip("Import all profiles and devices from settings.json into /etc/yeetmouse");
+        HoverHint("Import all profiles and devices from settings.json into /etc/yeetmouse");
     }
 
     void RawAccelExports(const Parameters &current) {
@@ -782,7 +886,7 @@ namespace ProfilesGui {
                 Message(std::string("Export failed: ") + refused.what());
             }
         }
-        ImGui::SetItemTooltip("Export the active curve as Raw Accel settings.json");
+        HoverHint("Export the active curve as Raw Accel settings.json");
 
         if (ImGui::MenuItem("Raw Accel profiles & devices...")) {
             try {
@@ -799,7 +903,7 @@ namespace ProfilesGui {
                 Message(std::string("Export failed: ") + refused.what());
             }
         }
-        ImGui::SetItemTooltip("Export all saved profiles and device rules to settings.json");
+        HoverHint("Export all saved profiles and device rules to settings.json");
     }
 
     void DevicesMenu() {
@@ -832,9 +936,9 @@ namespace ProfilesGui {
             std::string menu_label = mouse.name + " (" + id + ")";
             bool open = ImGui::BeginMenu(menu_label.c_str());
             if (!mouse.uniq.empty())
-                ImGui::SetItemTooltip("Set profile and DPI for this mouse (serial %s)", mouse.uniq.c_str());
+                HoverHint("Set profile and DPI for this mouse (serial %s)", mouse.uniq.c_str());
             else
-                ImGui::SetItemTooltip("Set profile and DPI for this mouse");
+                HoverHint("Set profile and DPI for this mouse");
             if (!open)
                 continue;
             const Profiles::DeviceLine *own = FileLineForMouse(mouse);
@@ -853,28 +957,27 @@ namespace ProfilesGui {
             if (ImGui::MenuItem(fallback.c_str(), nullptr, current.empty()) && own)
                 action = PendingDeviceAction{DeviceActionKind::Forget, mouse.vendor, mouse.product, {}, {},
                                              mouse.uniq, mouse.name};
-            ImGui::SetItemTooltip(shared ? "Inherit the receiver's profile and DPI"
-                                         : "Use Default config");
+            HoverHint(shared ? "Inherit the receiver's profile and DPI" : "Use Default config");
             for (const auto &[name, params] : view.files) {
                 if (ImGui::MenuItem(name.c_str(), nullptr, current == name))
                     action = PendingDeviceAction{
                         DeviceActionKind::Assign, mouse.vendor, mouse.product, name,
                         own && !own->disabled() ? LineSettings(*own) : std::vector<std::string>{}, mouse.uniq,
                         mouse.name};
-                ImGui::SetItemTooltip("Assign %s to this mouse", name.c_str());
+                HoverHint("Assign %s to this mouse", name.c_str());
             }
             if (ImGui::MenuItem("Disabled", nullptr, current == Profiles::Disabled))
                 action = PendingDeviceAction{
                     DeviceActionKind::Assign, mouse.vendor, mouse.product, Profiles::Disabled, {}, mouse.uniq,
                     mouse.name};
-            ImGui::SetItemTooltip("Pass raw input through without acceleration");
+            HoverHint("Pass raw input through without acceleration");
             ImGui::Separator();
             if (!own && shared && !shared->disabled()) {
                 if (ImGui::MenuItem("Split from receiver"))
                     action = PendingDeviceAction{
                         DeviceActionKind::Assign, mouse.vendor, mouse.product, shared->profile, LineSettings(*shared),
                         mouse.uniq, mouse.name};
-                ImGui::SetItemTooltip("Give this mouse its own devices.conf entry");
+                HoverHint("Give this mouse its own devices.conf entry");
             }
             const Profiles::DeviceLine *timed = own ? own : shared;
             ImGui::BeginDisabled(!timed || timed->disabled());
@@ -886,7 +989,7 @@ namespace ProfilesGui {
                 open_device_settings = true;
             }
             ImGui::EndDisabled();
-            ImGui::SetItemTooltip(show_raw_accel ? "Configure DPI scaling and poll timing" : "Configure DPI scaling");
+            HoverHint(show_raw_accel ? "Configure DPI scaling and poll timing" : "Configure DPI scaling");
             ImGui::EndMenu();
         }
         for (const Profiles::ConnectedMouse &mouse : view.touchpads)
@@ -909,14 +1012,14 @@ namespace ProfilesGui {
             std::string label = (line.name.empty() ? id_str : line.name + " (" + id_str + ")") + ": " + line.profile;
             bool open = ImGui::BeginMenu(label.c_str());
             if (!line.uniq.empty())
-                ImGui::SetItemTooltip("Disconnected device saved in devices.conf (serial %s)", line.uniq.c_str());
+                HoverHint("Disconnected device saved in devices.conf (serial %s)", line.uniq.c_str());
             else
-                ImGui::SetItemTooltip("Disconnected device saved in devices.conf");
+                HoverHint("Disconnected device saved in devices.conf");
             if (open) {
                 if (ImGui::MenuItem("Forget"))
                     action = PendingDeviceAction{DeviceActionKind::Forget, line.vendor, line.product, {}, {}, line.uniq,
                                                  line.name};
-                ImGui::SetItemTooltip("Remove this entry from devices.conf");
+                HoverHint("Remove this entry from devices.conf");
                 ImGui::EndMenu();
             }
         }
@@ -939,15 +1042,15 @@ namespace ProfilesGui {
         if (ImGui::BeginCombo("##Profile", preview.c_str())) {
             if (ImGui::Selectable(TargetLabel("").c_str(), EditingDefault()) && !EditingDefault())
                 switch_target = "";
-            ImGui::SetItemTooltip("Edit fallback Default config");
+            HoverHint("Edit fallback Default config");
             for (const std::string &name : view.names) {
                 if (ImGui::Selectable(TargetLabel(name).c_str(), name == editing_profile) && name != editing_profile)
                     switch_target = name;
-                ImGui::SetItemTooltip("Edit profile \"%s\"", name.c_str());
+                HoverHint("Edit profile \"%s\"", name.c_str());
             }
             ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip("Select Default or a saved profile to edit");
+        HoverHint("Select Default or a saved profile to edit");
 
         const float row_x = ImGui::GetCursorPosX();
         const float row_w = ImGui::GetContentRegionAvail().x;
@@ -968,29 +1071,16 @@ namespace ProfilesGui {
         if (ImGui::Button("Actions", {manage_width, 0}))
             ImGui::OpenPopup("ProfileActions");
         ImGui::PopStyleVar();
-        ImGui::SetItemTooltip("Save new profile, copy to Default, or delete");
+        HoverHint("Save as new, save into another profile, or delete");
         if (ImGui::BeginPopup("ProfileActions")) {
-            if (ImGui::MenuItem("Save as new profile...")) {
-                if (edited_saved) {
-                    profile_name[0] = '\0';
-                    save_as_problem.clear();
-                    confirm_overwrite = false;
-                    open_new_profile = true;
-                } else {
-                    Message("Save or reset your unsaved changes before cloning this profile.");
-                }
-            }
-            ImGui::SetItemTooltip("Save these settings under a new profile name");
+            SaveToOtherItems(current, load);
             if (!EditingDefault()) {
-                if (ImGui::MenuItem("Copy into Default"))
-                    RequestSwitch("", load, current);
-                ImGui::SetItemTooltip("Copy this curve into Default");
                 ImGui::Separator();
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.65f, 0.20f, 0.20f, 0.85f));
                 if (ImGui::MenuItem("Delete profile..."))
                     open_delete = true;
                 ImGui::PopStyleColor();
-                ImGui::SetItemTooltip("Delete \"%s\" from backend and disk", editing_profile.c_str());
+                HoverHint("Delete \"%s\" from backend and disk", editing_profile.c_str());
             }
             ImGui::EndPopup();
         }
