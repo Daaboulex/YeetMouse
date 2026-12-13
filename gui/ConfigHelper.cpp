@@ -49,20 +49,24 @@ namespace ConfigHelper {
         /* Keep the window pumped while the dialog is up: a surface nobody
          * polls is flagged as not responding, on Wayland most of all. The
          * pipe closing is the dialog's end; a poll timeout just gives the
-         * event loop another turn. */
+         * event loop another turn. An empty pipe at the end reports
+         * POLLHUP without POLLIN, so reading waits for either. */
         for (;;) {
             struct pollfd wait = {output[0], POLLIN, 0};
             int ready = poll(&wait, 1, 50);
 
             if (ready < 0 && errno != EINTR)
                 break;
-            if (wait.revents & POLLIN) {
+            if (wait.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) {
                 ssize_t got = read(output[0], buffer, sizeof(buffer));
 
-                if (got > 0)
+                if (got > 0) {
                     path.append(buffer, static_cast<std::size_t>(got));
-                else if (got == 0)
-                    break;
+                } else if (got == 0) {
+                    break; /* the dialog ended */
+                } else if (errno != EINTR && errno != EAGAIN) {
+                    break; /* the pipe itself broke */
+                }
             }
             if (PumpDialogEvents)
                 PumpDialogEvents();
