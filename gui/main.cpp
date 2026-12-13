@@ -11,14 +11,11 @@
 #include "ProfilesGui.h"
 #include "Profiles.h"
 #include <chrono>
-#include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <signal.h>
-#include <sys/file.h>
 #include <vector>
 #include <unistd.h>
 #include <GLFW/glfw3.h>
@@ -59,6 +56,9 @@ static const char *const ModeTips[] = {
     "Smooth Bezier curve with control points",
 };
 static_assert(sizeof(ModeTips) / sizeof(char *) == AccelMode_Count);
+
+static bool g_close_to_tray = false;
+static bool g_quit_with_tray = false;
 
 static int OnGui() {
     using namespace std::chrono;
@@ -116,7 +116,23 @@ static int OnGui() {
                 ProfilesGui::RawAccelExports(params[selected_mode]);
                 ImGui::EndMenu();
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Close to tray", nullptr, &g_close_to_tray)) {
+                Profiles::WriteCloseToTray(Profiles::GuiConfigPath(), g_close_to_tray);
+                if (g_close_to_tray && Profiles::RunningPid("yeetmouse-tray.pid") <= 0)
+                    Profiles::LaunchCompanion("yeetmouse-tray");
+            }
+            ProfilesGui::HoverHint("Keep the tray icon running when closing this window (driver stays active)");
+            if (ImGui::MenuItem("Quit", "Ctrl+Q")) {
+                g_quit_with_tray = true;
+                glfwSetWindowShouldClose(GUI::window, GLFW_TRUE);
+            }
+            ProfilesGui::HoverHint("Close the window and tray icon (driver stays active)");
             ImGui::EndMenu();
+        }
+        if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Q)) {
+            g_quit_with_tray = true;
+            glfwSetWindowShouldClose(GUI::window, GLFW_TRUE);
         }
         if (ImGui::BeginMenu("Edit")) {
             ImGui::BeginDisabled(!valid);
@@ -1416,35 +1432,20 @@ static void HandleGuiSignal(int sig) {
     }
 }
 
-static std::string RuntimeGuiPath(const char *name) {
-    const char *dir = std::getenv("XDG_RUNTIME_DIR");
-    if (dir && dir[0] != '\0')
-        return std::string(dir) + "/" + name;
-    return "/tmp/" + std::string(name) + "-" + std::to_string(static_cast<long>(getuid()));
-}
-
 int main() {
-    const std::string pid_path = RuntimeGuiPath("yeetmouse-gui.pid");
-    int lock_fd = open(pid_path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (lock_fd >= 0 && flock(lock_fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
-        char buf[32]{};
-        ssize_t n = pread(lock_fd, buf, sizeof(buf) - 1, 0);
-        close(lock_fd);
-        if (n > 0) {
-            long pid = std::strtol(buf, nullptr, 10);
-            if (pid > 1)
-                kill(static_cast<pid_t>(pid), SIGUSR1);
-        }
+    long existing_pid = 0;
+    int lock_fd = Profiles::ClaimPidLock("yeetmouse-gui.pid", &existing_pid);
+    if (lock_fd < 0) {
+        if (existing_pid > 1)
+            kill(static_cast<pid_t>(existing_pid), SIGUSR1);
         return 0;
     }
-    if (lock_fd >= 0) {
-        if (ftruncate(lock_fd, 0) == 0) {
-            char buf[32];
-            int len = std::snprintf(buf, sizeof(buf), "%ld\n", static_cast<long>(getpid()));
-            if (len > 0 && pwrite(lock_fd, buf, static_cast<size_t>(len), 0) < 0) {
-            }
-        }
-    }
+
+    std::optional<bool> saved_close = Profiles::ReadCloseToTray(Profiles::GuiConfigPath());
+    bool tray_active = Profiles::RunningPid("yeetmouse-tray.pid") > 0;
+    if (!saved_close && tray_active)
+        Profiles::WriteCloseToTray(Profiles::GuiConfigPath(), true);
+    g_close_to_tray = saved_close.value_or(tray_active);
 
     struct sigaction sa{};
     sa.sa_handler = HandleGuiSignal;
@@ -1454,10 +1455,7 @@ int main() {
     sigaction(SIGUSR1, &sa, nullptr);
 
     if (GUI::Setup(OnGui) != 0) {
-        if (lock_fd >= 0) {
-            unlink(pid_path.c_str());
-            close(lock_fd);
-        }
+        Profiles::ReleasePidLock(lock_fd, "yeetmouse-gui.pid");
         return 1;
     }
     ImPlot::CreateContext();
@@ -1481,12 +1479,19 @@ int main() {
             break;
     }
 
-    if (lock_fd >= 0) {
-        unlink(pid_path.c_str());
-        close(lock_fd);
-    }
+    bool tray_should_run = !g_want_close && !g_quit_with_tray && g_close_to_tray;
+    bool stop_tray = !g_want_close && (g_quit_with_tray || !g_close_to_tray);
 
+    Profiles::ReleasePidLock(lock_fd, "yeetmouse-gui.pid");
     GUI::ShutDown();
+
+    if (tray_should_run) {
+        if (Profiles::RunningPid("yeetmouse-tray.pid") <= 0)
+            Profiles::LaunchCompanion("yeetmouse-tray");
+    } else if (stop_tray) {
+        if (long tray_pid = Profiles::RunningPid("yeetmouse-tray.pid"); tray_pid > 0)
+            kill(static_cast<pid_t>(tray_pid), SIGTERM);
+    }
 
     return 0;
 }

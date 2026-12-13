@@ -2847,6 +2847,34 @@ bool Tests::TestProfileFiles() {
                             tray_paused.fingerprint !=
                                 Tray::BuildSnapshot(deduped, "Kernel driver active", "", {"power", "jump"}, tray_cfg, true, false)
                                     .fingerprint);
+        const Tray::MenuItem *quit_item = nullptr;
+        for (const Tray::MenuItem &item : tray_active.items)
+            if (item.action == Tray::ActionKind::Quit)
+                quit_item = &item;
+        supervisor.Validate(quit_item != nullptr && quit_item->label == "Quit YeetMouse");
+
+        std::filesystem::path tmp_cfg_root =
+            std::filesystem::temp_directory_path() / ("yeetmouse-gui-test-" + std::to_string(static_cast<long>(getpid())));
+        std::filesystem::path gui_cfg = tmp_cfg_root / "yeetmouse" / "gui.conf";
+        std::error_code cfg_ec;
+        std::filesystem::remove_all(tmp_cfg_root, cfg_ec);
+        supervisor.Validate(!Profiles::ReadCloseToTray(gui_cfg).has_value());
+        Profiles::WriteCloseToTray(gui_cfg, true);
+        supervisor.Validate(Profiles::ReadCloseToTray(gui_cfg) == std::optional<bool>(true));
+        Profiles::WriteCloseToTray(gui_cfg, false);
+        supervisor.Validate(Profiles::ReadCloseToTray(gui_cfg) == std::optional<bool>(false));
+        std::filesystem::remove_all(tmp_cfg_root, cfg_ec);
+
+        const char *test_pid_file = "yeetmouse-unit-test.pid";
+        long holder = 0;
+        int lock_fd = Profiles::ClaimPidLock(test_pid_file, &holder);
+        supervisor.Validate(lock_fd >= 0 && holder == 0 &&
+                            Profiles::RunningPid(test_pid_file) == static_cast<long>(getpid()));
+        long contended_holder = 0;
+        int second_fd = Profiles::ClaimPidLock(test_pid_file, &contended_holder);
+        supervisor.Validate(second_fd < 0 && contended_holder == static_cast<long>(getpid()));
+        Profiles::ReleasePidLock(lock_fd, test_pid_file);
+        supervisor.Validate(Profiles::RunningPid(test_pid_file) == 0);
 
         Parameters from;
         from.sens = 0.3f;

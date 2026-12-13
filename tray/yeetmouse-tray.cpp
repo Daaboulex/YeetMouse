@@ -36,7 +36,6 @@ namespace {
         sd_bus *bus = nullptr;
         std::string serviceName;
         std::string iconThemeDir;
-        std::string guiBinary = "yeetmouse";
         bool paused = false;
         pid_t guiPid = 0;
         std::chrono::steady_clock::time_point lastGuiLaunch{};
@@ -61,53 +60,27 @@ namespace {
         return {};
     }
 
-    std::string FindGuiBinary() {
-        std::error_code ec;
-        std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-        if (!ec) {
-            std::filesystem::path sibling = exe.parent_path() / "yeetmouse";
-            if (std::filesystem::exists(sibling, ec))
-                return sibling.string();
-        }
-        return "yeetmouse";
-    }
-
-    std::string RuntimeGuiPath(const char *name) {
-        const char *dir = std::getenv("XDG_RUNTIME_DIR");
-        if (dir && dir[0] != '\0')
-            return std::string(dir) + "/" + name;
-        return "/tmp/" + std::string(name) + "-" + std::to_string(static_cast<long>(getuid()));
-    }
-
     pid_t RunningGuiPid(TrayApp &app) {
         if (app.guiPid > 1 && kill(app.guiPid, 0) == 0)
             return app.guiPid;
-        app.guiPid = 0;
-        FILE *fp = std::fopen(RuntimeGuiPath("yeetmouse-gui.pid").c_str(), "r");
-        if (!fp)
-            return 0;
-        long pid = 0;
-        int matched = std::fscanf(fp, "%ld", &pid);
-        std::fclose(fp);
-        if (matched == 1 && pid > 1 && kill(static_cast<pid_t>(pid), 0) == 0) {
-            app.guiPid = static_cast<pid_t>(pid);
-            return app.guiPid;
-        }
-        return 0;
+        app.guiPid = static_cast<pid_t>(Profiles::RunningPid("yeetmouse-gui.pid"));
+        return app.guiPid;
     }
 
     bool IsGuiVisible(TrayApp &app) {
         return RunningGuiPid(app) > 0;
     }
 
-    void ToggleGui(TrayApp &app) {
+    void CloseGui(TrayApp &app) {
         if (pid_t existing = RunningGuiPid(app); existing > 0) {
-            kill(existing, SIGTERM);
-            for (int i = 0; i < 20 && kill(existing, 0) == 0; i++)
-                usleep(10000);
-            if (kill(existing, 0) == 0)
-                kill(existing, SIGTERM);
+            Profiles::TerminatePid(existing);
             app.guiPid = 0;
+        }
+    }
+
+    void ToggleGui(TrayApp &app) {
+        if (RunningGuiPid(app) > 0) {
+            CloseGui(app);
             return;
         }
         auto now = std::chrono::steady_clock::now();
@@ -116,15 +89,8 @@ namespace {
             return;
         }
         app.lastGuiLaunch = now;
-        pid_t pid = fork();
-        if (pid == 0) {
-            setsid();
-            execl(app.guiBinary.c_str(), "yeetmouse", static_cast<char *>(nullptr));
-            execlp("yeetmouse", "yeetmouse", static_cast<char *>(nullptr));
-            _exit(127);
-        }
-        if (pid > 0)
-            app.guiPid = pid;
+        if (long pid = Profiles::LaunchCompanion("yeetmouse"); pid > 0)
+            app.guiPid = static_cast<pid_t>(pid);
     }
 
     /* Fallback 22x22 ARGB32 icon bytes for bars without theme lookup support. */
@@ -341,6 +307,7 @@ namespace {
                 RefreshSnapshot(app, true);
                 return;
             case Tray::ActionKind::Quit:
+                CloseGui(app);
                 g_quit = 1;
                 return;
             case Tray::ActionKind::None:
@@ -890,18 +857,22 @@ int main(int argc, char **argv) {
         }
     }
 
+    int tray_lock = Profiles::ClaimPidLock("yeetmouse-tray.pid");
+    if (tray_lock < 0)
+        return 0;
+
     std::signal(SIGINT, HandleSignal);
     std::signal(SIGTERM, HandleSignal);
     std::signal(SIGCHLD, SIG_IGN);
 
     TrayApp app;
     app.iconThemeDir = FindIconThemeDir();
-    app.guiBinary = FindGuiBinary();
     app.serviceName = "org.kde.StatusNotifierItem-" + std::to_string(static_cast<long>(getpid())) + "-1";
     RefreshSnapshot(app, false);
 
     if (sd_bus_open_user(&app.bus) < 0) {
         std::fprintf(stderr, "yeetmouse-tray: cannot connect to session D-Bus\n");
+        Profiles::ReleasePidLock(tray_lock, "yeetmouse-tray.pid");
         return 1;
     }
 
@@ -913,6 +884,7 @@ int main(int argc, char **argv) {
         sd_bus_slot_unref(sni_slot);
         sd_bus_slot_unref(menu_slot);
         sd_bus_unref(app.bus);
+        Profiles::ReleasePidLock(tray_lock, "yeetmouse-tray.pid");
         return 1;
     }
 
@@ -940,5 +912,6 @@ int main(int argc, char **argv) {
     sd_bus_slot_unref(menu_slot);
     sd_bus_slot_unref(sni_slot);
     sd_bus_unref(app.bus);
+    Profiles::ReleasePidLock(tray_lock, "yeetmouse-tray.pid");
     return 0;
 }

@@ -318,6 +318,16 @@ namespace Profiles {
     private:
         std::unique_ptr<Backend::ClaimHandle> handle;
     };
+
+    std::string RuntimePath(const char *name);
+    long RunningPid(const char *pid_name);
+    int ClaimPidLock(const char *pid_name, long *holder = nullptr);
+    void ReleasePidLock(int lock_fd, const char *pid_name);
+    void TerminatePid(long pid, int timeout_ms = 200);
+    long LaunchCompanion(const char *exe_name);
+    std::filesystem::path GuiConfigPath();
+    std::optional<bool> ReadCloseToTray(const std::filesystem::path &path);
+    void WriteCloseToTray(const std::filesystem::path &path, bool close_to_tray);
 }
 
 #endif

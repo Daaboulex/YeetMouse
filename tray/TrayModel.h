@@ -303,7 +303,7 @@ namespace Tray {
 
         MenuItem quit_item;
         quit_item.id = next_id++;
-        quit_item.label = "Quit Tray";
+        quit_item.label = "Quit YeetMouse";
         quit_item.action = ActionKind::Quit;
         snap.items.push_back(quit_item);
 

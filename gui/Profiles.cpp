@@ -6,7 +6,9 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
@@ -1384,5 +1386,134 @@ namespace Profiles {
                                       "org.kde.KWin.InputDevice", adaptive ? KWinAdaptiveProfile : KWinFlatProfile,
                                       "b", "true"}) != 0)
             throw Refused("KWin did not take its own acceleration back");
+    }
+
+    std::string RuntimePath(const char *name) {
+        const char *dir = std::getenv("XDG_RUNTIME_DIR");
+        if (dir && dir[0] != '\0')
+            return std::string(dir) + "/" + name;
+        return "/tmp/" + std::string(name) + "-" + std::to_string(static_cast<long>(getuid()));
+    }
+
+    long RunningPid(const char *pid_name) {
+        std::string path = RuntimePath(pid_name);
+        int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            return 0;
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+            close(fd);
+            return 0;
+        }
+        char buf[32]{};
+        ssize_t n = pread(fd, buf, sizeof(buf) - 1, 0);
+        close(fd);
+        if (n <= 0)
+            return 0;
+        long pid = std::strtol(buf, nullptr, 10);
+        if (pid > 1 && kill(static_cast<pid_t>(pid), 0) == 0)
+            return pid;
+        return 0;
+    }
+
+    int ClaimPidLock(const char *pid_name, long *holder) {
+        if (holder)
+            *holder = 0;
+        std::string path = RuntimePath(pid_name);
+        int lock_fd = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+        if (lock_fd < 0)
+            return -1;
+        if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+            if (errno == EWOULDBLOCK && holder) {
+                char buf[32]{};
+                ssize_t n = pread(lock_fd, buf, sizeof(buf) - 1, 0);
+                if (n > 0)
+                    *holder = std::strtol(buf, nullptr, 10);
+            }
+            close(lock_fd);
+            return -1;
+        }
+        if (ftruncate(lock_fd, 0) == 0) {
+            char buf[32];
+            int len = std::snprintf(buf, sizeof(buf), "%ld\n", static_cast<long>(getpid()));
+            if (len > 0 && pwrite(lock_fd, buf, static_cast<size_t>(len), 0) < 0) {
+            }
+        }
+        return lock_fd;
+    }
+
+    void ReleasePidLock(int lock_fd, const char *pid_name) {
+        if (lock_fd < 0)
+            return;
+        unlink(RuntimePath(pid_name).c_str());
+        close(lock_fd);
+    }
+
+    void TerminatePid(long pid, int timeout_ms) {
+        if (pid <= 1)
+            return;
+        pid_t target = static_cast<pid_t>(pid);
+        kill(target, SIGTERM);
+        int steps = std::max(0, timeout_ms / 10);
+        for (int i = 0; i < steps && kill(target, 0) == 0; i++)
+            usleep(10000);
+        if (kill(target, 0) == 0)
+            kill(target, SIGTERM);
+    }
+
+    long LaunchCompanion(const char *exe_name) {
+        std::error_code ec;
+        std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", ec);
+        std::filesystem::path sibling = !ec ? self.parent_path() / exe_name : std::filesystem::path{};
+        pid_t pid = fork();
+        if (pid == 0) {
+            setsid();
+            if (!sibling.empty() && std::filesystem::exists(sibling, ec))
+                execl(sibling.c_str(), exe_name, static_cast<char *>(nullptr));
+            execlp(exe_name, exe_name, static_cast<char *>(nullptr));
+            _exit(127);
+        }
+        return static_cast<long>(pid);
+    }
+
+    std::filesystem::path GuiConfigPath() {
+        const char *xdg = std::getenv("XDG_CONFIG_HOME");
+        if (xdg && xdg[0] != '\0')
+            return std::filesystem::path(xdg) / "yeetmouse" / "gui.conf";
+        const char *home = std::getenv("HOME");
+        if (home && home[0] != '\0')
+            return std::filesystem::path(home) / ".config" / "yeetmouse" / "gui.conf";
+        return std::filesystem::path("/tmp") / ("yeetmouse-gui-" + std::to_string(static_cast<long>(getuid())) + ".conf");
+    }
+
+    std::optional<bool> ReadCloseToTray(const std::filesystem::path &path) {
+        std::ifstream stream(path);
+        if (!stream)
+            return std::nullopt;
+        std::string line;
+        std::optional<bool> result;
+        while (std::getline(stream, line)) {
+            auto eq = line.find('=');
+            if (eq == std::string::npos)
+                continue;
+            std::string key = line.substr(0, eq);
+            std::string val = line.substr(eq + 1);
+            if (key == "close_to_tray") {
+                if (val == "1" || val == "true")
+                    result = true;
+                else if (val == "0" || val == "false")
+                    result = false;
+            }
+        }
+        return result;
+    }
+
+    void WriteCloseToTray(const std::filesystem::path &path, bool close_to_tray) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (ec)
+            return;
+        std::ofstream stream(path, std::ios::trunc);
+        if (stream)
+            stream << "close_to_tray=" << (close_to_tray ? "1" : "0") << '\n';
     }
 }
