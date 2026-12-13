@@ -1,0 +1,14 @@
+[Unit]
+Description=YeetMouse userspace acceleration daemon
+Documentation=https://github.com/daaboulex/YeetMouse
+After=systemd-udevd.service
+Wants=dev-uinput.device
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/yeetmoused --socket /run/yeetmouse.sock
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=multi-user.target

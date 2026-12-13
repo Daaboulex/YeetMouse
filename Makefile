@@ -16,6 +16,8 @@ DESKTOP_FILE := install_files/yeetmouse.desktop
 ICON_FILE := media/yeetmouse.png
 
 YEETMOUSECTLDIR=$(shell pwd)/tools/yeetmousectl
+DAEMONDIR?=$(shell pwd)/daemon
+DAEMON_BINARY := yeetmoused
 
 # Where kernel drivers are going to be installed
 MODULEDIR?=/lib/modules/$(shell uname -r)/kernel/drivers/usb
@@ -27,6 +29,7 @@ ARCH := $(shell uname -m)
 
 .PHONY: driver
 .PHONY: GUI
+.PHONY: yeetmoused
 .PHONY: userspace
 .PHONY: install_userspace install_gui install_gui_files install_gui_optional remove_gui remove_userspace install_config install_service remove_service install_uninstaller remove_uninstaller
 
@@ -47,7 +50,14 @@ yeetmousectl:
 	$(MAKE) -C "$(YEETMOUSECTLDIR)" M="$(YEETMOUSECTLDIR)"
 	@echo "DONE!"
 
-userspace: yeetmousectl
+# The userspace daemon: no kernel module, works on locked-down kernels.
+yeetmoused:
+	@echo -e "\n::\033[32m Building yeetmoused\033[0m"
+	@echo "========================================"
+	$(MAKE) -C "$(DAEMONDIR)"
+	@echo "DONE!"
+
+userspace: yeetmoused yeetmousectl
 
 driver:
 	@echo -e "\n::\033[32m Compiling yeetmouse kernel module\033[0m"
@@ -127,15 +137,16 @@ remove_gui:
 	rm -f $(DESTDIR)/usr/share/applications/yeetmouse.desktop
 	rm -f $(DESTDIR)/usr/share/icons/hicolor/256x256/apps/yeetmouse.png
 
-install_userspace: yeetmousectl
+install_userspace: yeetmoused yeetmousectl
 	@echo -e "\n::\033[34m Installing userspace tools\033[0m"
 	@echo "====================================================="
+	install -m 755 -v -D daemon/$(DAEMON_BINARY) $(DESTDIR)/usr/bin/$(DAEMON_BINARY)
 	install -m 755 -v -D tools/yeetmousectl/yeetmousectl $(DESTDIR)/usr/bin/yeetmousectl
 
 remove_userspace:
 	@echo -e "\n::\033[34m Removing userspace tools\033[0m"
 	@echo "====================================================="
-	rm -f $(DESTDIR)/usr/bin/yeetmousectl
+	rm -f $(DESTDIR)/usr/bin/$(DAEMON_BINARY) $(DESTDIR)/usr/bin/yeetmousectl
 
 install_uninstaller:
 	@echo -e "\n::\033[34m Installing uninstaller\033[0m"
@@ -157,6 +168,7 @@ install_service:
 	@echo "====================================================="
 	install -m 755 -v -d $(DESTDIR)/usr/lib/{systemd/system,sysusers.d,tmpfiles.d,udev/rules.d}
 	install -m 644 -v install_files/systemd/yeetmouse.service $(DESTDIR)/usr/lib/systemd/system/yeetmouse.service
+	install -m 644 -v install_files/systemd/yeetmoused.service $(DESTDIR)/usr/lib/systemd/system/yeetmoused.service
 	install -m 644 -v install_files/sysusers/yeetmouse.conf   $(DESTDIR)/usr/lib/sysusers.d/yeetmouse.conf
 	install -m 644 -v install_files/tmpfiles/yeetmouse.conf   $(DESTDIR)/usr/lib/tmpfiles.d/yeetmouse.conf
 	install -m 644 -v install_files/udev/99-yeetmouse.rules   $(DESTDIR)/usr/lib/udev/rules.d/99-yeetmouse.rules
@@ -165,6 +177,7 @@ remove_service:
 	@echo -e "\n::\033[34m Removing systemd service\033[0m"
 	@echo "====================================================="
 	rm -f $(DESTDIR)/usr/lib/systemd/system/yeetmouse.service
+	rm -f $(DESTDIR)/usr/lib/systemd/system/yeetmoused.service
 	rm -f $(DESTDIR)/usr/lib/sysusers.d/yeetmouse.conf
 	rm -f $(DESTDIR)/usr/lib/tmpfiles.d/yeetmouse.conf
 	rm -f $(DESTDIR)/usr/lib/udev/rules.d/99-yeetmouse.rules

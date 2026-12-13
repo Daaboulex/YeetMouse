@@ -1,1 +1,7 @@
 ACTION=="add", SUBSYSTEM=="misc", KERNEL=="yeetmouse", GROUP="yeetmouse", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="yeetmouse.service"
+# yeetmoused, the userspace backend: it needs the uinput mirror and the mice
+# it grabs; the group may run it without root. The daemon writes
+# LIBINPUT_IGNORE_DEVICE rules for the mice it owns while it can, so libinput
+# does not act on the raw devices as well.
+KERNEL=="uinput", GROUP="yeetmouse", MODE="0660"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", GROUP="yeetmouse", MODE="0660"
