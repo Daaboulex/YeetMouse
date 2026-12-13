@@ -229,16 +229,17 @@ void GUI::ShutDown() {
     glfwTerminate();
 }
 
-int GUI::RenderFrame() {
+int GUI::RenderFrame(double wait_seconds)
+{
     if(glfwWindowShouldClose(window))
         return 1;
 
-    // Poll and handle events (inputs, window resize, etc.)
-    // You can read the io.WantCaptureMouse, io.WantCaptureKeyboard flags to tell if dear imgui wants to use your inputs.
-    // - When io.WantCaptureMouse is true, do not dispatch mouse input data to your main application, or clear/overwrite your copy of the mouse data.
-    // - When io.WantCaptureKeyboard is true, do not dispatch keyboard input data to your main application, or clear/overwrite your copy of the keyboard data.
-    // Generally you may always pass all inputs to dear imgui, and hide them from your application based on those two flags.
-    glfwPollEvents();
+    // Sleep cleanly on idle frames so hovering/static windows consume near-zero CPU/GPU,
+    // while waking immediately on any input event.
+    if (wait_seconds > 0.0)
+        glfwWaitEventsTimeout(wait_seconds);
+    else
+        glfwPollEvents();
 
     // Start the Dear ImGui frame
     ImGui_ImplOpenGL3_NewFrame();

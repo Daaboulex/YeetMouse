@@ -6,7 +6,7 @@
 namespace GUI
 {
 	int Setup(int (*OnGui)());
-    int RenderFrame();
+    int RenderFrame(double wait_seconds = 0.0);
     void ShutDown();
 
     void SetWindowSize(int x, int y);

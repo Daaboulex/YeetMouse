@@ -59,6 +59,7 @@ static_assert(sizeof(ModeTips) / sizeof(char *) == AccelMode_Count);
 
 static bool g_close_to_tray = false;
 static bool g_quit_with_tray = false;
+static std::chrono::steady_clock::time_point g_active_until{};
 
 static int OnGui() {
     using namespace std::chrono;
@@ -664,6 +665,10 @@ static int OnGui() {
         mouse_speed /= norm_scale; // Normalize in regard to acceleration (to get raw speed)
     // It's a rough approximation because in the time of 1 frame, tens of mouse packets can be received (thus "accelerated").
     last_probe_time = steady_clock::now();
+    if (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f || mouse_speed > 0.02f ||
+        ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        g_active_until = last_probe_time + milliseconds(350);
+    }
     if (mouse_speed > recent_mouse_top_speed) {
         recent_mouse_top_speed = mouse_speed;
         last_time_speed_record_broken = steady_clock::now();
@@ -680,6 +685,8 @@ static int OnGui() {
     // Check if a second passed since the last highest mouse speed, if so reset the record speed dot
     if (duration_cast<milliseconds>(steady_clock::now() - last_time_speed_record_broken).count() > 1000)
         recent_mouse_top_speed = 0;
+    else if (recent_mouse_top_speed > 0.0f)
+        g_active_until = std::max(g_active_until, steady_clock::now() + milliseconds(200));
 
     ImPlotPoint mousePoint_topSpeed = ImPlotPoint(recent_mouse_top_speed,
                                                   functions[selected_mode].EvaluateFuncWithGlobalParameters(
@@ -714,7 +721,7 @@ static int OnGui() {
         // Display currently applied parameters in the background
         if (live_known) {
             ImPlotSpec spec;
-            spec.LineColor = ImVec4(0.3, 0.3, 0.3, 1);
+            spec.LineColor = ImVec4(0.62f, 0.66f, 0.72f, 0.85f);
             ImPlot::PlotLine("Live", functions[0].values, PLOT_POINTS, functions[0].x_stride, 0, spec);
         }
 
@@ -1499,15 +1506,18 @@ int main() {
 
     ProfilesGui::Start(LoadIntoEditor);
 
+    g_active_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (true) {
         if (g_want_close || glfwWindowShouldClose(GUI::window))
             break;
         if (g_want_raise) {
             g_want_raise = 0;
+            g_active_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
             glfwRestoreWindow(GUI::window);
             glfwFocusWindow(GUI::window);
         }
-        if (GUI::RenderFrame())
+        double wait_s = (std::chrono::steady_clock::now() < g_active_until) ? 0.0 : 0.1;
+        if (GUI::RenderFrame(wait_s))
             break;
     }
 
