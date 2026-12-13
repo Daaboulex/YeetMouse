@@ -13,6 +13,7 @@
 
 #define NONE_EVENT_VALUE 0
 #define GENERIC_UINPUT_VENDOR 0x0001
+#define YEETMOUSE_VIRTUAL_PHYS "yeetmouse-uinput"
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0))
 #define __cleanup_events 0
@@ -161,6 +162,9 @@ static bool driver_match(struct input_handler *handler, struct input_dev *dev) {
         pr_info("found a possible mouse (HID) %s", hdev->name);
         return true;
     }
+
+    if (dev->id.bustype == BUS_VIRTUAL && dev->phys && strcmp(dev->phys, YEETMOUSE_VIRTUAL_PHYS) == 0)
+        return false;
 
     // handle other non-HID devices, like virtual devices
     // NOTE: keyd actually emulates a USB device with BUS_USB:

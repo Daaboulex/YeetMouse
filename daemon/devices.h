@@ -19,11 +19,12 @@ extern "C" {
 #include "../core/yeetcore.h"
 #include "packet.h"
 
-/* The mirror's identity: BUS_VIRTUAL with the vendor the kernel driver treats
- * as generic uinput, so a loaded yeetmouse module skips the mirror instead of
- * accelerating it a second time. */
+/* The mirror preserves the physical device's vendor:product under BUS_VIRTUAL so
+ * KWin and udev hwdb rules keep matching it, while marking phys so both the
+ * kernel driver and a second daemon skip it. */
 #define YEETMOUSE_VIRTUAL_VENDOR 0x0001
 #define YEETMOUSE_VIRTUAL_PRODUCT 0x0001
+#define YEETMOUSE_VIRTUAL_PHYS "yeetmouse-uinput"
 
 /* One grabbed physical mouse and its virtual mirror. `next` links the list
  * owned by this module; the main loop walks it to build its poll set. */

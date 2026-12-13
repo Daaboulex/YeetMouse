@@ -201,9 +201,9 @@ static void find_mirror_node(struct yeetmouse_device *device, const char *sysnam
  * with the reason for the caller to report once. */
 static bool create_mirror(struct yeetmouse_device *device, char *problem, size_t problem_size) {
     struct uinput_setup setup = {.id = {.bustype = BUS_VIRTUAL,
-                                        .vendor = YEETMOUSE_VIRTUAL_VENDOR,
-                                        .product = YEETMOUSE_VIRTUAL_PRODUCT,
-                                        .version = 1}};
+                                        .vendor = device->id.vendor,
+                                        .product = device->id.product,
+                                        .version = device->id.version}};
     char sysname[64] = {0};
     int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
 
@@ -213,6 +213,7 @@ static bool create_mirror(struct yeetmouse_device *device, char *problem, size_t
     }
     snprintf(setup.name, sizeof(setup.name), "%.*s", (int) sizeof(setup.name) - 1, device->name);
     mirror_bits(device->dev, fd);
+    (void) ioctl(fd, UI_SET_PHYS, YEETMOUSE_VIRTUAL_PHYS);
     if (ioctl(fd, UI_DEV_SETUP, &setup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
         snprintf(problem, problem_size, "cannot create the mirror: %s", strerror(errno));
         close(fd);
@@ -289,9 +290,14 @@ static struct yeetmouse_device *adopt(const char *node) {
         return NULL;
     }
     device->id = id;
-    /* Our own mirrors carry the generic uinput identity; a second daemon or
-     * the kernel module must not adopt them back. */
-    if (id.bustype == BUS_VIRTUAL && id.vendor == YEETMOUSE_VIRTUAL_VENDOR) {
+    const char *phys = libevdev_get_phys(device->dev);
+
+    /* Skip our own mirrors and generic synthetic uinput pointers (such as
+     * 0001:0001 software mice) so we never re-accelerate mirrors or emit
+     * libinput ignore rules matching generic uinput ids. */
+    if ((id.bustype == BUS_VIRTUAL && (id.vendor == YEETMOUSE_VIRTUAL_VENDOR ||
+                                       (phys && strcmp(phys, YEETMOUSE_VIRTUAL_PHYS) == 0))) ||
+        (id.vendor == YEETMOUSE_VIRTUAL_VENDOR && id.product == YEETMOUSE_VIRTUAL_PRODUCT)) {
         destroy_device(device);
         return NULL;
     }
@@ -526,8 +532,9 @@ void yeetmouse_devices_udev_rules(void) {
                                 "# their accelerated output reaches the desktop through the virtual devices.\n");
     for (const struct yeetmouse_device *device = g_devices; device; device = device->next) {
         int written = snprintf(content + length, sizeof(content) - length,
-                               "SUBSYSTEM==\"input\", KERNEL==\"event*\", ATTRS{id/vendor}==\"%04x\", "
-                               "ATTRS{id/product}==\"%04x\", ENV{LIBINPUT_IGNORE_DEVICE}=\"1\"\n",
+                               "SUBSYSTEM==\"input\", KERNEL==\"event*\", ATTRS{id/bustype}!=\"0006\", "
+                               "ATTRS{id/vendor}==\"%04x\", ATTRS{id/product}==\"%04x\", "
+                               "ENV{LIBINPUT_IGNORE_DEVICE}=\"1\"\n",
                                device->id.vendor, device->id.product);
 
         if (written < 0 || (size_t) written >= sizeof(content) - length) {
