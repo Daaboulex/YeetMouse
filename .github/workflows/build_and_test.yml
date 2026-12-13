@@ -49,6 +49,5 @@ jobs:
         if: ${{ !cancelled() }}
 
       - name: Run tests
-        working-directory: tests/build
-        run: ./YeetMouseTests
+        run: ctest --test-dir tests/build -j$(nproc) --output-on-failure
         if: ${{ !cancelled() }}

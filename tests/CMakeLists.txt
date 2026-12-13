@@ -127,7 +127,7 @@ add_executable(YeetMouseGuiTests
 target_compile_definitions(YeetMouseGuiTests PRIVATE
         TEST_ENV
         YEETMOUSE_TEST_PATHS
-        SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}/scratch"
+        SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}/scratch-gui"
         YEETMOUSED_BIN="$<TARGET_FILE:yeetmoused>")
 target_compile_options(YeetMouseGuiTests PRIVATE -funsigned-char -Wall -Wextra -Wsign-compare)
 target_include_directories(YeetMouseGuiTests PRIVATE

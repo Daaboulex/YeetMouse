@@ -41,9 +41,16 @@ namespace ProfilesGui {
 
         View view;
         bool view_read = false;
-        std::string pending_message;
+        struct Toast {
+            std::string text;
+            bool error = true;
+            Clock::time_point shown;
+        };
+        std::optional<Toast> toast;
         std::string editing_profile;
         std::map<std::string, Parameters> applied;
+        std::map<std::string, Parameters> drafts;
+        std::optional<Parameters> last_edited;
         std::optional<Parameters> live;
         std::string live_text;
         unsigned live_version = 0;
@@ -51,17 +58,11 @@ namespace ProfilesGui {
         bool edited_applied = false;
         bool edited_saved = false;
         bool edited_dirty = false;
-        struct PendingSwitch {
-            std::string target;
-            std::optional<Parameters> curve;
-        };
-        std::optional<PendingSwitch> pending_switch;
         std::optional<RawAccel::Settings> import_settings;
         bool open_import = false;
         bool open_new_profile = false;
-        bool open_unsaved = false;
-        bool open_delete = false;
         bool open_device_settings = false;
+        bool confirm_delete = false;
         bool show_raw_accel = false;
         bool confirm_overwrite = false;
         std::string hover_hint;
@@ -355,9 +356,13 @@ namespace ProfilesGui {
 
         void SyncEditedState(const Parameters &edited) {
             const Parameters *file = SavedFile();
-            edited_applied = IsLive(edited);
-            edited_saved = file && IsLive(*file);
-            edited_dirty = !file || !edited_saved || Canonical(edited) != Canonical(*file);
+            bool offline = !view.status;
+            edited_applied = !offline && IsLive(edited);
+            edited_saved = !offline && file && IsLive(*file);
+            bool matches_file = file && Canonical(edited) == Canonical(*file);
+            if (matches_file)
+                drafts.erase(TargetName());
+            edited_dirty = !matches_file || (!offline && !edited_saved);
 
             std::optional<Parameters> found;
             auto cached = applied.find(TargetName());
@@ -395,9 +400,12 @@ namespace ProfilesGui {
             editing_profile = target;
             Refresh(true);
             const Parameters *file = SavedFile();
+            auto draft = drafts.find(TargetName());
             auto cached = applied.find(TargetName());
             Parameters next_edited;
-            if (cached != applied.end() && IsLive(cached->second))
+            if (draft != drafts.end())
+                next_edited = Shown(draft->second);
+            else if (cached != applied.end() && IsLive(cached->second))
                 next_edited = Shown(cached->second);
             else if (file)
                 next_edited = Shown(*file);
@@ -406,20 +414,21 @@ namespace ProfilesGui {
             else
                 throw Profiles::Refused(EditingDefault() ? view.defaults_problem
                                                          : "profile \"" + target + "\" cannot be read");
+            last_edited = next_edited;
             load(next_edited);
             SyncEditedState(next_edited);
         }
 
-        void RequestSwitch(const std::string &target, const Load &load, std::optional<Parameters> curve = std::nullopt) {
-            if (edited_dirty) {
-                pending_switch = PendingSwitch{target, curve};
-                open_unsaved = true;
-                return;
+        void RequestSwitch(const std::string &target, const Load &load) {
+            if (last_edited) {
+                const Parameters *file = SavedFile();
+                if (!file || Canonical(*last_edited) != Canonical(*file))
+                    drafts[TargetName()] = *last_edited;
+                else
+                    drafts.erase(TargetName());
             }
             try {
                 SwitchTo(target, load);
-                if (curve && SavedFile())
-                    load(WithDeviceSettings(*curve, *SavedFile()));
             } catch (const Profiles::Refused &refused) {
                 Message(refused.what());
             }
@@ -436,6 +445,8 @@ namespace ProfilesGui {
                     Profiles::SaveFile(Profiles::DefaultPath, ConfigHelper::ExportPlainText(edited, false));
                 else
                     Profiles::SaveProfile(Profiles::Root, target, edited);
+                drafts.erase(TargetName());
+                drafts.erase(target.empty() ? "default" : target);
                 editing_profile = target;
                 try {
                     MakeLive(edited);
@@ -505,6 +516,8 @@ namespace ProfilesGui {
             std::string label = target.empty() ? "Default" : target;
             if (!target.empty() && view.broken.count(target))
                 label += " (unreadable)";
+            if (drafts.count(target.empty() ? "default" : target))
+                label += "*";
             std::vector<std::string> users =
                 view.status ? Profiles::MiceUsing(*view.status, target) : std::vector<std::string>{};
             for (std::size_t i = 0; i < users.size(); i++)
@@ -655,7 +668,8 @@ namespace ProfilesGui {
     }
 
     void Message(const std::string &text) {
-        pending_message = text;
+        bool info = text.rfind("Imported ", 0) == 0;
+        toast = Toast{text, !info, Clock::now()};
     }
 
     bool EditingDefault() {
@@ -681,6 +695,7 @@ namespace ProfilesGui {
     }
 
     void Frame(const Parameters &edited) {
+        last_edited = edited;
         hover_hint.clear();
         Refresh(false);
         Clock::time_point now = Clock::now();
@@ -740,6 +755,7 @@ namespace ProfilesGui {
                 Profiles::SaveFile(Profiles::DefaultPath, ConfigHelper::ExportPlainText(edited, false));
             else
                 Profiles::SaveProfile(Profiles::Root, editing_profile, edited);
+            drafts.erase(TargetName());
             try {
                 MakeLive(edited);
             } catch (const Profiles::Refused &refused) {
@@ -759,6 +775,7 @@ namespace ProfilesGui {
             return;
         }
         Parameters saved = *file;
+        drafts.erase(TargetName());
         try {
             Profiles::SetupLock lock(Profiles::Root);
             if (!IsLive(saved))
@@ -768,6 +785,7 @@ namespace ProfilesGui {
                     refused.what());
         }
         Parameters shown = Shown(saved);
+        last_edited = shown;
         load(shown);
         Refresh(true);
         SyncEditedState(shown);
@@ -1073,33 +1091,74 @@ namespace ProfilesGui {
         const float row_w = ImGui::GetContentRegionAvail().x;
         const float manage_width = ImGui::CalcTextSize("Actions").x + ImGui::GetStyle().FramePadding.x * 2 + 8;
         bool loaded = EditingDefault() || (view.status && view.status->profiles.count(editing_profile));
-        const char *state = !view.status    ? "Offline"
-                            : !loaded       ? "Not loaded"
+        const char *state = !view.status    ? (edited_dirty ? "Offline · edited" : "Offline")
+                            : !loaded       ? (edited_dirty ? "Not loaded · edited" : "Not loaded")
                             : !edited_applied ? "Edited"
                             : edited_dirty  ? "Applied in memory"
                                             : "Saved";
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", state);
+        ImGui::TextColored(edited_dirty ? Notice : Muted, "%s", state);
         ImGui::SameLine();
         const float action_x = row_x + row_w - manage_width;
         if (action_x > ImGui::GetCursorPosX())
             ImGui::SetCursorPosX(action_x);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-        if (ImGui::Button("Actions", {manage_width, 0}))
+        if (ImGui::Button("Actions", {manage_width, 0})) {
+            confirm_delete = false;
             ImGui::OpenPopup("ProfileActions");
+        }
         ImGui::PopStyleVar();
         HoverHint("Save as new, save into another profile, or delete");
         if (ImGui::BeginPopup("ProfileActions")) {
             SaveToOtherItems(current, load, can_save, save_block);
             if (!EditingDefault()) {
                 ImGui::Separator();
-                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.65f, 0.20f, 0.20f, 0.85f));
-                if (ImGui::MenuItem("Delete profile..."))
-                    open_delete = true;
-                ImGui::PopStyleColor();
-                HoverHint("Delete \"%s\" from backend and disk", editing_profile.c_str());
+                if (!confirm_delete) {
+                    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.65f, 0.20f, 0.20f, 0.85f));
+                    if (ImGui::Selectable("Delete profile...", false, ImGuiSelectableFlags_NoAutoClosePopups))
+                        confirm_delete = true;
+                    ImGui::PopStyleColor();
+                    HoverHint("Delete \"%s\" from backend and disk", editing_profile.c_str());
+                } else {
+                    ImGui::TextColored(Warning, "Delete \"%s\"?", editing_profile.c_str());
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.16f, 0.16f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.76f, 0.22f, 0.22f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.84f, 0.26f, 0.26f, 1.0f));
+                    if (ImGui::Button("Delete", {96, 0})) {
+                        try {
+                            Profiles::SetupLock lock(Profiles::Root);
+                            std::vector<std::string> users =
+                                Profiles::ProfileUsers(Profiles::LoadDevicesFile(Profiles::Root), editing_profile);
+                            if (!users.empty())
+                                throw Profiles::Refused(users.front() + " uses " + editing_profile +
+                                                        "; give it another profile in the Devices menu first");
+                            try {
+                                Profiles::DriverDrop(editing_profile);
+                            } catch (const Profiles::Refused &refused) {
+                                if (refused.code != ENOENT)
+                                    throw;
+                            }
+                            Profiles::RemoveProfileFile(Profiles::Root, editing_profile);
+                            applied.erase(editing_profile);
+                            drafts.erase(editing_profile);
+                            SwitchTo("", load);
+                        } catch (const Profiles::Refused &refused) {
+                            Message(refused.what());
+                        }
+                        confirm_delete = false;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::PopStyleColor(3);
+                    HoverHint("Remove the profile from the driver and disk");
+                    ImGui::SameLine();
+                    if (ImGui::Button("Cancel", {96, 0}))
+                        confirm_delete = false;
+                    HoverHint("Keep the profile");
+                }
             }
             ImGui::EndPopup();
+        } else {
+            confirm_delete = false;
         }
         if (switch_target)
             RequestSwitch(*switch_target, load);
@@ -1270,13 +1329,72 @@ namespace ProfilesGui {
         return change;
     }
 
+    namespace {
+        bool BeginStyledDialog(const char *title, float min_width = 360.0f) {
+            ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+            ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(min_width, 0.0f), ImVec2(min_width + 180.0f, FLT_MAX));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 6.0f));
+            bool open = ImGui::BeginPopupModal(
+                title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+            if (!open)
+                ImGui::PopStyleVar(3);
+            return open;
+        }
+
+        void EndStyledDialog() {
+            ImGui::PopStyleVar(3);
+            ImGui::EndPopup();
+        }
+
+        void RenderToast() {
+            if (!toast)
+                return;
+            double age = std::chrono::duration<double>(Clock::now() - toast->shown).count();
+            double ttl = toast->error ? 10.0 : 5.0;
+            if (age > ttl) {
+                toast.reset();
+                return;
+            }
+            const ImGuiViewport *vp = ImGui::GetMainViewport();
+            float max_w = std::min(440.0f, std::max(260.0f, vp->WorkSize.x * 0.42f));
+            ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 16.0f, vp->WorkPos.y + 34.0f),
+                                    ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(240.0f, 0.0f), ImVec2(max_w, 220.0f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.11f, 0.12f, 0.15f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_Border, toast->error ? Warning : Good);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 10.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+            ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                     ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+            if (ImGui::Begin("##YeetMouseToast", nullptr, flags)) {
+                if (ImGui::IsWindowHovered())
+                    toast->shown = Clock::now();
+                ImGui::PushTextWrapPos(max_w - 58.0f);
+                ImGui::TextColored(toast->error ? Notice : Good, "%s", toast->error ? "Notice" : "Done");
+                ImGui::SameLine(0, 10);
+                ImGui::TextUnformatted(toast->text.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::SameLine(0, 12);
+                if (ImGui::SmallButton("x"))
+                    toast.reset();
+            }
+            ImGui::End();
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(2);
+        }
+    } // namespace
+
     void Popups(const Parameters &current, const Load &load) {
         if (open_import) {
             ImGui::OpenPopup("Raw Accel import");
             open_import = false;
         }
-        if (ImGui::BeginPopupModal("Raw Accel import", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("Which mouse's settings?");
+        if (BeginStyledDialog("Raw Accel import", 380.0f)) {
+            ImGui::TextDisabled("Select which device profile to import:");
             std::optional<std::string> chosen;
             if (import_settings && !import_settings->profiles.empty()) {
                 if (ImGui::Selectable(("Unlisted mice: " + import_settings->profiles.front().name).c_str()))
@@ -1299,20 +1417,26 @@ namespace ProfilesGui {
                 import_settings.reset();
                 ImGui::CloseCurrentPopup();
             }
-            if (ImGui::Button("Cancel", {-1, 0})) {
+            ImGui::Spacing();
+            if (ImGui::Button("Cancel", {110, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
                 import_settings.reset();
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SetItemTooltip("Close without importing");
-            ImGui::EndPopup();
+            EndStyledDialog();
         }
 
         if (open_new_profile) {
             ImGui::OpenPopup("Save as new profile");
             open_new_profile = false;
         }
-        if (ImGui::BeginPopupModal("Save as new profile", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            if (ImGui::InputTextWithHint("##ProfileName", "power, jump.v2, ...", profile_name, sizeof(profile_name))) {
+        if (BeginStyledDialog("Save as new profile", 360.0f)) {
+            if (ImGui::IsWindowAppearing())
+                ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(-1.0f);
+            bool submit = ImGui::InputTextWithHint("##ProfileName", "power, jump.v2, ...", profile_name,
+                                                   sizeof(profile_name), ImGuiInputTextFlags_EnterReturnsTrue);
+            if (ImGui::IsItemEdited()) {
                 confirm_overwrite = false;
                 save_as_problem.clear();
             }
@@ -1320,8 +1444,9 @@ namespace ProfilesGui {
             if (!save_as_problem.empty())
                 ImGui::TextColored(Warning, "%s", save_as_problem.c_str());
             if (confirm_overwrite)
-                ImGui::TextWrapped("\"%s\" exists. Save again to overwrite it.", profile_name);
-            if (ImGui::Button(confirm_overwrite ? "Overwrite" : "Save", {120, 0})) {
+                ImGui::TextWrapped("\"%s\" already exists. Save again to overwrite it.", profile_name);
+            ImGui::Spacing();
+            if (ImGui::Button(confirm_overwrite ? "Overwrite" : "Save", {120, 0}) || submit) {
                 std::string name = profile_name;
                 bool exists = std::find(view.names.begin(), view.names.end(), name) != view.names.end();
                 if (!yeetmouse_name_valid(name.c_str()) || name == Profiles::Disabled) {
@@ -1336,6 +1461,8 @@ namespace ProfilesGui {
                         Profiles::SaveProfile(Profiles::Root, name, current);
                         Profiles::DriverLoad(name, current);
                         applied[name] = current;
+                        drafts.erase(TargetName());
+                        drafts.erase(name);
                         SwitchTo(name, load);
                         ImGui::CloseCurrentPopup();
                     } catch (const Profiles::Refused &refused) {
@@ -1345,96 +1472,19 @@ namespace ProfilesGui {
             }
             ImGui::SetItemTooltip("Save the editor's settings under this name");
             ImGui::SameLine();
-            if (ImGui::Button("Cancel", {120, 0}))
+            if (ImGui::Button("Cancel", {120, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape))
                 ImGui::CloseCurrentPopup();
             ImGui::SetItemTooltip("Close without saving");
-            ImGui::EndPopup();
-        }
-
-        if (open_unsaved) {
-            ImGui::OpenPopup("Unsaved changes");
-            open_unsaved = false;
-        }
-        if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextWrapped("%s has unsaved changes.",
-                               EditingDefault() ? "The default" : ("\"" + editing_profile + "\"").c_str());
-            bool done = false;
-            if (ImGui::Button("Save", {120, 0})) {
-                SaveEdited(current);
-                Frame(current);
-                done = !edited_dirty;
-            }
-            ImGui::SetItemTooltip("Save, then switch");
-            ImGui::SameLine();
-            if (ImGui::Button("Discard", {120, 0})) {
-                ResetEdited(load);
-                done = true;
-            }
-            ImGui::SetItemTooltip("Back to the saved file, then switch");
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", {120, 0})) {
-                pending_switch.reset();
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SetItemTooltip("Stay here");
-            if (done && pending_switch) {
-                PendingSwitch next = *pending_switch;
-                pending_switch.reset();
-                ImGui::CloseCurrentPopup();
-                try {
-                    SwitchTo(next.target, load);
-                    if (next.curve && SavedFile())
-                        load(WithDeviceSettings(*next.curve, *SavedFile()));
-                } catch (const Profiles::Refused &refused) {
-                    Message(refused.what());
-                }
-            }
-            ImGui::EndPopup();
-        }
-
-        if (open_delete) {
-            ImGui::OpenPopup("Delete profile");
-            open_delete = false;
-        }
-        if (ImGui::BeginPopupModal("Delete profile", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextWrapped("Delete \"%s\" and its file?", editing_profile.c_str());
-            if (ImGui::Button("Delete", {120, 0})) {
-                try {
-                    Profiles::SetupLock lock(Profiles::Root);
-                    std::vector<std::string> users =
-                        Profiles::ProfileUsers(Profiles::LoadDevicesFile(Profiles::Root), editing_profile);
-                    if (!users.empty())
-                        throw Profiles::Refused(users.front() + " uses " + editing_profile +
-                                                "; give it another profile in the Devices menu first");
-                    try {
-                        Profiles::DriverDrop(editing_profile);
-                    } catch (const Profiles::Refused &refused) {
-                        if (refused.code != ENOENT)
-                            throw;
-                    }
-                    Profiles::RemoveProfileFile(Profiles::Root, editing_profile);
-                    applied.erase(editing_profile);
-                    SwitchTo("", load);
-                } catch (const Profiles::Refused &refused) {
-                    Message(refused.what());
-                }
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SetItemTooltip("Remove the profile from the driver and disk");
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", {120, 0}))
-                ImGui::CloseCurrentPopup();
-            ImGui::SetItemTooltip("Keep the profile");
-            ImGui::EndPopup();
+            EndStyledDialog();
         }
 
         if (open_device_settings) {
             ImGui::OpenPopup("###DeviceSettings");
             open_device_settings = false;
         }
-        if (ImGui::BeginPopupModal(show_raw_accel ? "DPI and timing###DeviceSettings" : "DPI###DeviceSettings", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (BeginStyledDialog(show_raw_accel ? "DPI and timing###DeviceSettings" : "DPI###DeviceSettings", 360.0f)) {
             ImGui::Text("%s", device_settings_title.c_str());
+            ImGui::Spacing();
             ImGui::InputDouble("Pre-Scale", &device_settings.preScale, 0.01, 0.1, "%.4f");
             ImGui::SetItemTooltip("1000 divided by the mouse's DPI");
             if (show_raw_accel) {
@@ -1445,6 +1495,7 @@ namespace ProfilesGui {
                 ImGui::Toggle("Fixed time", &device_settings.fixedTime);
                 ImGui::SetItemTooltip("Count every report as Min Time apart");
             }
+            ImGui::Spacing();
             if (ImGui::Button("Save", {120, 0})) {
                 Assign(device_settings.vendor, device_settings.product, device_settings.profile,
                        LineSettings(device_settings), device_settings.uniq, device_settings.name);
@@ -1452,24 +1503,12 @@ namespace ProfilesGui {
             }
             ImGui::SetItemTooltip("Write these to devices.conf and the driver");
             ImGui::SameLine();
-            if (ImGui::Button("Cancel", {120, 0}))
+            if (ImGui::Button("Cancel", {120, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape))
                 ImGui::CloseCurrentPopup();
             ImGui::SetItemTooltip("Close without changes");
-            ImGui::EndPopup();
+            EndStyledDialog();
         }
 
-        if (!pending_message.empty() && !ImGui::IsPopupOpen("YeetMouse##Message"))
-            ImGui::OpenPopup("YeetMouse##Message");
-        if (ImGui::BeginPopupModal("YeetMouse##Message", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35);
-            ImGui::TextUnformatted(pending_message.c_str());
-            ImGui::PopTextWrapPos();
-            if (ImGui::Button("OK", {120, 0})) {
-                pending_message.clear();
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SetItemTooltip("Close this message");
-            ImGui::EndPopup();
-        }
+        RenderToast();
     }
 }

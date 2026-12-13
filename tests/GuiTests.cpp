@@ -94,7 +94,8 @@ int main() {
               "CC_data_aggregate=5.000;1.000;40.000;1.000;1;20.000;2.000;1;50.000;2.000;\n");
 
     std::string sock = (scratch / "yeet.sock").string();
-    DaemonGuard daemon(sock);
+    std::optional<DaemonGuard> daemon;
+    daemon.emplace(sock);
     setenv("YEETMOUSE_SOCKET", sock.c_str(), 1);
     Parameters def_params = Profiles::LoadDefaultFile(Profiles::DefaultPath);
     assert(def_params.SaveAll());
@@ -227,6 +228,41 @@ int main() {
 
     ProfilesGui::ResetEdited(load);
     assert(ProfilesGui::Applied() && ProfilesGui::Saved());
+
+    // Draft preservation on profile switch: no "Unsaved changes" modal, draft restored on return.
+    current.sens = 0.85f;
+    usleep(120 * 1000);
+    run_frame(false);
+    assert(!ProfilesGui::Saved());
+    std::string before_switch = current.accelMode == AccelMode_Jump ? "jump" : "alpha";
+    assert(before_switch == "jump");
+    for (float y = modes_rect.y0; y < modes_rect.y0 + 180.0f && current.accelMode != AccelMode_Power; y += 4.0f)
+        click_at(ImVec2(modes_rect.x0 + 60.0f, y));
+    assert(current.accelMode == AccelMode_Power && "Expected switching away from dirty jump without modal");
+    assert(!ImGui::IsPopupOpen("Unsaved changes", ImGuiPopupFlags_AnyPopupId));
+    for (float y = modes_rect.y0; y < modes_rect.y0 + 180.0f && current.accelMode != AccelMode_Jump; y += 4.0f)
+        click_at(ImVec2(modes_rect.x0 + 60.0f, y));
+    assert(current.accelMode == AccelMode_Jump && std::fabs(current.sens - 0.85f) < 1e-4f);
+    ProfilesGui::ResetEdited(load);
+    assert(ProfilesGui::Saved());
+
+    // Non-blocking toast: Message() never opens a blocking YeetMouse##Message modal.
+    ProfilesGui::Message("Imported 1 profile and 0 devices");
+    run_frame(false);
+    assert(!ImGui::IsPopupOpen("YeetMouse##Message", ImGuiPopupFlags_AnyPopupId));
+
+    // Verify Offline untouched saved file stays clean (Saved() == true) and edited file turns dirty.
+    Profiles::Backend::SetSelection(Profiles::Backend::Selection::Userspace);
+    setenv("YEETMOUSE_SOCKET", (scratch / "missing.sock").c_str(), 1);
+    daemon.reset();
+    usleep(1100 * 1000);
+    run_frame(false);
+    assert(!ProfilesGui::Unavailable().empty());
+    assert(ProfilesGui::Saved());
+    current.sens = 0.91f;
+    usleep(120 * 1000);
+    run_frame(false);
+    assert(!ProfilesGui::Saved());
 
     ImGui::DestroyContext();
     fs::remove_all(scratch);
