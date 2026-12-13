@@ -896,12 +896,11 @@ namespace ProfilesGui {
     }
 
     void ProfilePicker(const Parameters &current, const Load &load) {
-        std::string preview = TargetLabel(editing_profile);
+        std::string preview = EditingDefault() ? "Default" : editing_profile;
+        if (!EditingDefault() && view.broken.count(editing_profile))
+            preview += " (unreadable)";
         std::optional<std::string> switch_target;
-        const float manage_width = ImGui::CalcTextSize("Actions").x + ImGui::GetStyle().FramePadding.x * 2 + 8;
-        const float combo_width = std::max(80.0f, ImGui::GetContentRegionAvail().x - manage_width -
-                                                       ImGui::GetStyle().ItemSpacing.x);
-        ImGui::SetNextItemWidth(combo_width);
+        ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##Profile", preview.c_str())) {
             if (ImGui::Selectable(TargetLabel("").c_str(), EditingDefault()) && !EditingDefault())
                 switch_target = "";
@@ -914,7 +913,22 @@ namespace ProfilesGui {
             ImGui::EndCombo();
         }
         ImGui::SetItemTooltip("Select Default or a saved profile to edit");
+
+        const float row_x = ImGui::GetCursorPosX();
+        const float row_w = ImGui::GetContentRegionAvail().x;
+        const float manage_width = ImGui::CalcTextSize("Actions").x + ImGui::GetStyle().FramePadding.x * 2 + 8;
+        bool loaded = EditingDefault() || (view.status && view.status->profiles.count(editing_profile));
+        const char *state = !view.status    ? "Offline"
+                            : !loaded       ? "Not loaded"
+                            : !edited_applied ? "Edited"
+                            : edited_dirty  ? "Applied in memory"
+                                            : "Saved";
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", state);
         ImGui::SameLine();
+        const float action_x = row_x + row_w - manage_width;
+        if (action_x > ImGui::GetCursorPosX())
+            ImGui::SetCursorPosX(action_x);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
         if (ImGui::Button("Actions", {manage_width, 0}))
             ImGui::OpenPopup("ProfileActions");
@@ -948,14 +962,7 @@ namespace ProfilesGui {
         if (switch_target)
             RequestSwitch(*switch_target, load);
 
-        if (view.status) {
-            bool loaded = EditingDefault() || view.status->profiles.count(editing_profile);
-            const char *state = !loaded         ? "Not loaded"
-                                : !edited_applied ? "Edited"
-                                : edited_dirty  ? "Applied in memory"
-                                                : "Saved";
-            ImGui::TextDisabled("%s", state);
-            if (!EditingDefault()) {
+        if (view.status && !EditingDefault()) {
                 std::size_t active_mice = 0;
                 std::size_t matching_mice = 0;
                 std::set<std::string> used_profiles;
@@ -997,7 +1004,6 @@ namespace ProfilesGui {
                     ImGui::SetItemTooltip("Assign connected mice to \"%s\" in devices.conf",
                                           editing_profile.c_str());
                 }
-            }
         }
     }
 

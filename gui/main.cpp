@@ -164,7 +164,7 @@ static int OnGui() {
     /* ---------------------------- MIDDLE PARAMETERS WINDOW ---------------------------- */
     ImGui::SetNextWindowSizeConstraints({220, -1}, {420, FLT_MAX});
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.1f, 0.1f, 0.1f, 1.0f));
-    if (ImGui::BeginChild("Parameters", ImVec2(220, -status_height), ImGuiChildFlags_FrameStyle | ImGuiChildFlags_ResizeX)) {
+    if (ImGui::BeginChild("Parameters", ImVec2(245, -status_height), ImGuiChildFlags_FrameStyle | ImGuiChildFlags_ResizeX)) {
         sync_live();
     live_known = ProfilesGui::Live().has_value();
 
