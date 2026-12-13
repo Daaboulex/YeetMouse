@@ -1,9 +1,10 @@
 #ifndef BENCH_H
 #define BENCH_H
 
-/* Resolved through the repository root on the include path, the way the
- * benchmark's other includes are. */
-#include "driver/profile_table.h"
+/* bench_table()'s return type stays a forward declaration so this header
+ * compiles in the upstream build too, which has no driver headers on its
+ * include path; the files that use the table include it themselves. */
+struct profile_table;
 
 enum { BenchLutPoints = 64 };
 
