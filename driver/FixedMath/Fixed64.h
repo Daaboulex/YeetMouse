@@ -33,8 +33,18 @@
 
 // Include numeric types
 #include <linux/types.h>
-#include "FixedUtil.h"
+#ifdef __KERNEL__
 #include <linux/kernel.h>
+#else
+#include <assert.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ < 202311L
+#define static_assert _Static_assert
+#endif
+#endif
+#include "FixedUtil.h"
 
 
 // If FP_ASSERT is not custom-defined, then use the standard one

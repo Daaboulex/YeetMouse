@@ -5,10 +5,10 @@
 #include "FixedMath/Fixed64.h"
 #include "FixedMath/FixedUtil.h"
 
-#ifdef TEST_ENV
-#include <string.h>
-#else
+#ifdef __KERNEL__
 #include <linux/string.h>
+#else
+#include <string.h>
 #endif
 
 #define EXP_ARG_THRESHOLD 16ll
@@ -1088,7 +1088,7 @@ static void mouse_resolve(struct accel_mouse *mouse, const struct profile_table 
     memset(mouse->state.output, 0, sizeof(mouse->state.output));
 }
 
-static INLINE const struct table_choice *mouse_choice(struct accel_mouse *mouse, const struct profile_table *table) {
+const struct table_choice *accel_mouse_choice(struct accel_mouse *mouse, const struct profile_table *table) {
     if (!mouse->resolved || mouse->generation != table->generation)
         mouse_resolve(mouse, table);
     return &mouse->choice;
@@ -1101,7 +1101,7 @@ static void accel_full_packet(const struct table_choice *choice, struct accel_st
 }
 
 void accel_mouse_packet(struct accel_mouse *mouse, const struct profile_table *table, long long now_ns, int *x, int *y) {
-    const struct table_choice *choice = mouse_choice(mouse, table);
+    const struct table_choice *choice = accel_mouse_choice(mouse, table);
     FP_LONG delta_x, delta_y, ms;
 
     if (choice->disabled)
@@ -1123,7 +1123,7 @@ void accel_mouse_packet(struct accel_mouse *mouse, const struct profile_table *t
 }
 
 bool accel_mouse_idle_clock(struct accel_mouse *mouse, const struct profile_table *table) {
-    const struct table_choice *choice = mouse_choice(mouse, table);
+    const struct table_choice *choice = accel_mouse_choice(mouse, table);
 
     return !choice->disabled && choice->profile->clock_on_any_report;
 }

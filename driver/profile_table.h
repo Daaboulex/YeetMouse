@@ -78,6 +78,10 @@ void accel_mouse_packet(struct accel_mouse *mouse, const struct profile_table *t
 
 bool accel_mouse_idle_clock(struct accel_mouse *mouse, const struct profile_table *table);
 
+/* The mouse's cached table choice: resolved once per generation, so the
+ * packet path asks which curve and device rules apply without searching. */
+const struct table_choice *accel_mouse_choice(struct accel_mouse *mouse, const struct profile_table *table);
+
 #ifdef __cplusplus
 }
 #endif

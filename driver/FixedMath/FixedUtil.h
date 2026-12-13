@@ -33,6 +33,17 @@
 
 // Include numeric types
 #include <linux/types.h>
+#ifndef __KERNEL__
+/* Userspace: the same types and assertions the kernel headers provide, from
+ * the standard library instead. */
+#include <assert.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ < 202311L
+#define static_assert _Static_assert
+#endif
+#endif
 
 
 // If FP_ASSERT is not custom-defined, then use the standard one

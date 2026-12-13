@@ -1,11 +1,12 @@
 #include "profile_table.h"
 
-#ifdef TEST_ENV
-#include <string.h>
-#else
+#ifdef __KERNEL__
 #include <linux/string.h>
-#endif
 #include <linux/errno.h>
+#else
+#include <errno.h>
+#include <string.h>
+#endif
 
 _Static_assert(MAX_LUT_ARRAY_SIZE == YEETMOUSE_LUT_POINTS, "the ioctl lookup table must match the driver's");
 _Static_assert(sizeof(struct yeetmouse_curve_args) == 4168, "the curve ABI must have no implicit padding");

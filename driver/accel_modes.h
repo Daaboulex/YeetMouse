@@ -8,7 +8,6 @@ extern "C" {
 #ifdef TEST_ENV
 #include "tests/config.h"
 #endif
-#include <linux/module.h>
 #include "FixedMath/Fixed64.h"
 
 #define MAX_LUT_ARRAY_SIZE 257

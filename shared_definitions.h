@@ -3,11 +3,17 @@
 #ifndef SHARED_DEFINITIONS_H
 #define SHARED_DEFINITIONS_H
 
+#ifdef __KERNEL__
 #include <linux/ioctl.h>
 #include <linux/types.h>
-#ifdef __KERNEL__
 #include <linux/stddef.h>
 #else
+/* UAPI headers only: glibc ships linux/types.h and linux/ioctl.h, and the
+ * __s64 family comes from asm/types.h, so the kernel-only headers are never
+ * needed here. bool is used by the validators below. */
+#include <linux/ioctl.h>
+#include <linux/types.h>
+#include <stdbool.h>
 #include <stddef.h>
 #endif
 
