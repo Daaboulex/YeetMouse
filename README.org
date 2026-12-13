@@ -3,6 +3,15 @@
   I created *YeetMouse* to build upon the great work of /Klaus Zipfel's/ *[[https://github.com/systemofapwne/leetmouse][LeetMouse]]* and add features such as =Jump= (at first it was mostly it, the Jump acceleration mode).
   But it quickly grew into something bigger as I decided to add a GUI to it for better control.
 
+  The acceleration engine also runs in userspace: =yeetmoused= grabs the
+  mice, applies the very same fixed-point engine to their packets and
+  re-emits them through virtual devices. That backend needs no out-of-tree
+  kernel module, so it works on locked-down and anti-cheat kernels; the
+  NixOS module selects it by default (=hardware.yeetmouse.backend=).
+  Both backends share the engine, the configuration files, the status and
+  the tools; =USERSPACE_REPORT.md= documents the architecture, the Plasma
+  and Wayland fixes and the measured latency of the userspace packet path.
+
   #+CAPTION: Basic functions presentation
    [[media/YeetMouseGithub.gif]]
 
@@ -150,7 +159,8 @@
    This installs:
    + the DKMS source tree,
    + the kernel module through DKMS,
-   + =yeetmousectl=,
+   + =yeetmousectl= and =yeetmoused= (the userspace backend; enable
+     =yeetmoused.service= to run it instead of the module),
    + a default config, copied to =/etc/yeetmouse/default.conf= if that file does not exist,
    + the =/etc/yeetmouse= and =/etc/yeetmouse/profiles= directories, writable by the =yeetmouse= group,
    + the systemd service,
