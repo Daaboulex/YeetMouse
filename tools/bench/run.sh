@@ -9,6 +9,8 @@ rounds=${ROUNDS:-30}
 packets=${PACKETS:-4000000}
 sweep_count=${SWEEP:-4000}
 sweep_packets=${SWEEP_PACKETS:-20000}
+pipeline_rounds=${PIPELINE_ROUNDS:-3}
+pipeline_packets=${PIPELINE_PACKETS:-10000}
 core=${CORE:-2}
 read -r -a rates <<< "${RATES:-1000 8000}"
 arch=$(uname -m)
@@ -72,12 +74,23 @@ driver fork -I "$root" -I "$bench" -c "$bench/fork.c" -o "$build/fork-entry.o"
 driver base -I "$build/base" -c "$build/base/driver/accel_modes.c" -o "$build/base-modes.o"
 driver base -I "$build/base" -c "$build/base/driver/profile_table.c" -o "$build/base-table.o"
 driver base -I "$build/base" -I "$bench" -c "$bench/fork.c" -o "$build/base-entry.o"
-"$cc" -O2 -I "$bench" -c "$bench/main.c" -o "$build/main.o"
+"$cc" -O2 -I "$bench" -I "$root" -c "$bench/main.c" -o "$build/main.o"
 "$cc" "${link_flags[@]}" "$build/main.o" "$build/upstream-modes.o" "$build/upstream-entry.o" -o "$build/bin/upstream" -lm
 "$cc" "${link_flags[@]}" "$build/main.o" "$build/fork-modes.o" "$build/fork-table.o" "$build/fork-entry.o" \
     -o "$build/bin/fork" -lm
 "$cc" "${link_flags[@]}" "$build/main.o" "$build/base-modes.o" "$build/base-table.o" "$build/base-entry.o" \
     -o "$build/bin/base" -lm
+# The userspace pipeline runs the daemon's own packet processor over the same
+# engine objects, so its numbers are directly comparable with the fork timing.
+driver pipeline -I "$root" -c "$root/daemon/packet.c" -o "$build/packet.o"
+driver pipeline -I "$root" -c "$root/core/yeetcore.c" -o "$build/yeetcore.o"
+driver pipeline -I "$root" -c "$root/core/params.c" -o "$build/params.o"
+"$cc" -O2 -I "$bench" -I "$root" -c "$bench/pattern.c" -o "$build/pattern.o"
+"$cc" -O2 -I "$bench" -I "$root" -c "$bench/bench_named.c" -o "$build/bench_named.o"
+"$cc" -O2 -I "$bench" -I "$root" -c "$bench/pipeline.c" -o "$build/pipeline-main.o"
+"$cc" "${link_flags[@]}" "$build/pipeline-main.o" "$build/pattern.o" "$build/bench_named.o" \
+    "$build/fork-entry.o" "$build/packet.o" "$build/yeetcore.o" "$build/params.o" \
+    "$build/fork-modes.o" "$build/fork-table.o" -o "$build/bin/pipeline" -lm -lpthread
 
 fork_rev=$(git -C "$root" rev-parse --short HEAD)
 [ -z "$(git -C "$root" status --porcelain -- driver shared_definitions.h tools/bench)" ] || fork_rev="$fork_rev with uncommitted changes"
@@ -93,6 +106,7 @@ echo "driver flags: ${driver_flags[*]}"
 echo "fork base for the unchanged-output check: $fork_base"
 echo "packets: every 61st moves up to 2000 counts, the gaps vary by a quarter of the interval, every 997th waits 150 ms"
 echo "method: $sweep_count generated settings of $sweep_packets packets compared packet by packet; $rounds rounds of $packets packets per curve timed, fork and upstream alternating which runs first"
+echo "pipeline: $pipeline_rounds rounds of $pipeline_packets paced packets per curve, plain math; /dev/uinput when it accepts a mirror, a socketpair otherwise"
 
 status=0
 
@@ -248,6 +262,22 @@ for rate in "${rates[@]}"; do
                         quantile(d, rounds, 0.5), (low_rank >= 1 ? d[low_rank] : 0), (low_rank >= 1 ? d[high_rank] : 0), slower, rounds
                 }
             }' "$build/times"
+    done
+done
+
+echo
+echo "Userspace pipeline: per-packet latency in ns from the first event to the written output,"
+echo "the daemon's own packet processor over the same engine objects; compare with the fork"
+echo "math columns above — the difference is the daemon's event handling and output write."
+printf "| %-11s | %-10s | %-8s | %7s | %7s | %7s | %7s | %8s | %7s |\n" \
+    "Curve" "Transport" "Rate" "min" "p50" "p95" "p99" "p99.9" "max"
+printf "|-------------|------------|----------|---------|---------|---------|---------|----------|---------|\n"
+for rate in "${rates[@]}"; do
+    step=$((1000000000 / rate))
+    for curve in "${curves[@]}"; do
+        taskset -c "$core" "$build/bin/pipeline" time "$step" "$pipeline_packets" plain "$curve" "$pipeline_rounds" |
+            awk -v rate="${rate} Hz" \
+                '{ printf "| %-11s | %-10s | %-8s | %7d | %7d | %7d | %7d | %8d | %7d |\n", $1, $2, rate, $3, $4, $5, $6, $7, $8 }'
     done
 done
 exit "$status"

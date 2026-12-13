@@ -1,6 +1,10 @@
 #ifndef BENCH_H
 #define BENCH_H
 
+/* Resolved through the repository root on the include path, the way the
+ * benchmark's other includes are. */
+#include "driver/profile_table.h"
+
 enum { BenchLutPoints = 64 };
 
 struct bench_setting {
@@ -28,5 +32,42 @@ const char *bench_configure(const struct bench_setting *setting, int exact_math)
 int bench_packet(int *x, int *y);
 
 long long bench_curve(long long speed);
+
+/* The table bench_configure() built, for benchmarks that drive the engine
+ * themselves (the userspace pipeline). */
+const struct profile_table *bench_table(void);
+
+/* The generated movement pattern: every 61st packet moves up to 2000 counts,
+ * the gaps vary by a quarter of the interval, every 997th waits 150 ms. */
+#define BenchPattern 4096
+#define BenchBigEvery 61
+#define BenchPauseEvery 997
+#define BenchPauseNs 150000000ll
+
+extern int bench_pattern_x[BenchPattern], bench_pattern_y[BenchPattern];
+extern long long bench_pattern_gap[BenchPattern];
+
+void bench_make_pattern(long long step);
+
+/* The pattern's own deterministic random source, shared by the generated
+ * sweep settings. */
+unsigned bench_next_random(unsigned *state);
+
+/* The eight named curves the timed comparisons run, shared by the kernel
+ * math benchmark and the userspace pipeline benchmark. */
+struct bench_named {
+    const char *name;
+    int mode, smoothing;
+    const char *acceleration, *exponent, *midpoint, *motivity, *sensitivity, *pre_scale;
+};
+
+extern const struct bench_named bench_named_settings[];
+extern const int bench_named_count;
+
+/* Fills a neutral setting with the named curve's values; 0 when no such
+ * curve exists. */
+void bench_neutral_setting(struct bench_setting *s);
+
+int bench_named_setting(const char *name, struct bench_setting *s);
 
 #endif

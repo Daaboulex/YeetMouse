@@ -95,6 +95,10 @@ const char *bench_configure(const struct bench_setting *setting, int exact_math)
     return NULL;
 }
 
+const struct profile_table *bench_table(void) {
+    return &table;
+}
+
 int bench_packet(int *x, int *y) {
     accel_mouse_packet(&mouse, &table, ktime_get(), x, y);
     return 0;

@@ -8,78 +8,9 @@
 
 #include "bench.h"
 
-enum { Pattern = 4096, Warmup = 20000, BigEvery = 61, PauseEvery = 997, ModeCount = 10, ModeLut = 8, ModeCustomCurve = 9 };
-static const long long PauseNs = 150000000;
+enum { Warmup = 20000, ModeCount = 10, ModeLut = 8, ModeCustomCurve = 9 };
 
-long long bench_now;
-
-long long ktime_get(void) {
-    return bench_now;
-}
-
-static const struct {
-    const char *name;
-    int mode, smoothing;
-    const char *acceleration, *exponent, *midpoint, *motivity, *sensitivity, *pre_scale;
-} named[] = {
-    {"current", 0, 0, "1.25", "1.5", "1.6", "2", "0.4", "1.25"},
-    {"linear", 1, 0, "0.05", "1.5", "1.6", "2", "0.4", "1.25"},
-    {"power", 2, 0, "1.25", "1.5", "1.6", "2", "0.4", "1.25"},
-    {"classic", 3, 0, "0.05", "1.5", "1.6", "2", "0.4", "1.25"},
-    {"motivity", 4, 0, "1.25", "1.5", "1.6", "2", "0.4", "1.25"},
-    {"synchronous", 5, 1, "1.6", "1.5", "0.5", "2", "0.4", "1.25"},
-    {"natural", 6, 0, "0.05", "1.5", "1.6", "2", "0.4", "1.25"},
-    {"jump", 7, 0, "1.25", "1.5", "1.6", "2", "0.4", "1.25"},
-};
-
-static int pattern_x[Pattern], pattern_y[Pattern];
-static long long pattern_gap[Pattern];
-
-static unsigned next_random(unsigned *state) {
-    *state = *state * 1103515245u + 12345u;
-    return *state >> 16;
-}
-
-#define PICK(list) list[next_random(&state) % (sizeof(list) / sizeof(list[0]))]
-
-static void make_pattern(long long step) {
-    unsigned state = 20261009u;
-    for (int i = 0; i < Pattern; i++) {
-        int big = i % BigEvery == BigEvery - 1;
-        pattern_x[i] = big ? (int) (next_random(&state) % 4001) - 2000 : (int) (next_random(&state) % 121) - 60;
-        pattern_y[i] = big ? (int) (next_random(&state) % 4001) - 2000 : (int) (next_random(&state) % 61) - 30;
-        pattern_gap[i] = step - step / 4 + (long long) (next_random(&state) % (unsigned) (step / 2 + 1));
-        if (i % PauseEvery == PauseEvery - 1)
-            pattern_gap[i] = PauseNs;
-    }
-}
-
-static struct bench_setting neutral_setting(void) {
-    struct bench_setting s;
-    memset(&s, 0, sizeof(s));
-    s.ratio_yx = "1";
-    s.output_cap = s.input_cap = s.offset = s.rotation = s.snap_angle = s.snap_threshold = "0";
-    return s;
-}
-
-static int named_setting(const char *name, struct bench_setting *s) {
-    for (size_t m = 0; m < sizeof(named) / sizeof(named[0]); m++) {
-        if (strcmp(named[m].name, name) != 0)
-            continue;
-        *s = neutral_setting();
-        s->name = named[m].name;
-        s->mode = named[m].mode;
-        s->smoothing = named[m].smoothing;
-        s->acceleration = named[m].acceleration;
-        s->exponent = named[m].exponent;
-        s->midpoint = named[m].midpoint;
-        s->motivity = named[m].motivity;
-        s->sensitivity = named[m].sensitivity;
-        s->pre_scale = named[m].pre_scale;
-        return 1;
-    }
-    return 0;
-}
+#define PICK(list) list[bench_next_random(&state) % (sizeof(list) / sizeof(list[0]))]
 
 static void decimal(char *out, long long thousandths) {
     snprintf(out, 24, "%s%lld.%03lld", thousandths < 0 ? "-" : "", llabs(thousandths) / 1000, llabs(thousandths) % 1000);
@@ -116,10 +47,10 @@ static void generated_setting(long id, struct bench_setting *s) {
     static const char *const max_times[] = {"100", "100", "20"};
     unsigned state = (unsigned) id * 2654435761u + 1u;
 
-    *s = neutral_setting();
+    bench_neutral_setting(s);
     s->name = "sweep";
     s->mode = (int) (id % ModeCount);
-    s->smoothing = (int) (next_random(&state) % 2);
+    s->smoothing = (int) (bench_next_random(&state) % 2);
     s->acceleration = PICK(accelerations);
     s->exponent = PICK(exponents);
     s->midpoint = PICK(midpoints);
@@ -160,11 +91,11 @@ static void generated_setting(long id, struct bench_setting *s) {
     s->extras.ratio_ud = PICK(directional_ratios);
     s->extras.min_time = PICK(min_times);
     s->extras.max_time = PICK(max_times);
-    s->extras.fixed_time = strcmp(s->extras.min_time, "0") != 0 && next_random(&state) % 4 == 0;
-    s->extras.lut_velocity = s->lut_points > 0 && next_random(&state) % 2;
-    s->extras.by_component = next_random(&state) % 4 == 0;
-    s->extras.y_mode = (int) (next_random(&state) % ModeLut);
-    s->extras.truncate_carry = (int) (next_random(&state) % 2);
+    s->extras.fixed_time = strcmp(s->extras.min_time, "0") != 0 && bench_next_random(&state) % 4 == 0;
+    s->extras.lut_velocity = s->lut_points > 0 && bench_next_random(&state) % 2;
+    s->extras.by_component = bench_next_random(&state) % 4 == 0;
+    s->extras.y_mode = (int) (bench_next_random(&state) % ModeLut);
+    s->extras.truncate_carry = (int) (bench_next_random(&state) % 2);
 }
 
 static uint64_t mix(uint64_t hash, int value) {
@@ -190,12 +121,12 @@ static double now_ns(void) {
 static uint64_t run_packets(long long packets, FILE *trace) {
     uint64_t hash = 0xcbf29ce484222325ull;
     for (long long i = 0; i < packets; i++) {
-        int x = pattern_x[i % Pattern], y = pattern_y[i % Pattern];
-        bench_now += pattern_gap[i % Pattern];
+        int x = bench_pattern_x[i % BenchPattern], y = bench_pattern_y[i % BenchPattern];
+        bench_now += bench_pattern_gap[i % BenchPattern];
         bench_packet(&x, &y);
         if (trace)
-            fprintf(trace, "%lld %d %d %lld %d %d\n", i, pattern_x[i % Pattern], pattern_y[i % Pattern],
-                    pattern_gap[i % Pattern], x, y);
+            fprintf(trace, "%lld %d %d %lld %d %d\n", i, bench_pattern_x[i % BenchPattern], bench_pattern_y[i % BenchPattern],
+                    bench_pattern_gap[i % BenchPattern], x, y);
         hash = mix(mix(hash, x), y);
     }
     return hash;
@@ -204,7 +135,7 @@ static uint64_t run_packets(long long packets, FILE *trace) {
 static int time_setting(const char *name, long long packets, int exact, int alone) {
     struct bench_setting setting;
     uint64_t hash = 0xcbf29ce484222325ull;
-    if (!named_setting(name, &setting)) {
+    if (!bench_named_setting(name, &setting)) {
         fprintf(stderr, "no setting named %s\n", name);
         return 2;
     }
@@ -214,16 +145,16 @@ static int time_setting(const char *name, long long packets, int exact, int alon
         return 1;
     }
     for (long long i = 0; i < Warmup; i++) {
-        int x = pattern_x[i % Pattern], y = pattern_y[i % Pattern];
-        bench_now += pattern_gap[i % Pattern];
+        int x = bench_pattern_x[i % BenchPattern], y = bench_pattern_y[i % BenchPattern];
+        bench_now += bench_pattern_gap[i % BenchPattern];
         bench_packet(&x, &y);
         if (alone)
             finish_packet();
     }
     double start = now_ns();
     for (long long i = 0; i < packets; i++) {
-        int x = pattern_x[i % Pattern], y = pattern_y[i % Pattern];
-        bench_now += pattern_gap[i % Pattern];
+        int x = bench_pattern_x[i % BenchPattern], y = bench_pattern_y[i % BenchPattern];
+        bench_now += bench_pattern_gap[i % BenchPattern];
         bench_packet(&x, &y);
         if (alone)
             finish_packet();
@@ -279,7 +210,7 @@ static int usage(const char *self) {
 static int find_setting(const char *which, struct bench_setting *setting) {
     char *end;
     long id;
-    if (named_setting(which, setting))
+    if (bench_named_setting(which, setting))
         return 1;
     id = strtol(which, &end, 10);
     if (*which == '\0' || *end != '\0' || id < 0)
@@ -328,7 +259,7 @@ int main(int argc, char **argv) {
     long long step = atoll(argv[2]);
     if (step <= 0)
         return usage(argv[0]);
-    make_pattern(step);
+    bench_make_pattern(step);
     if (strcmp(argv[1], "time") == 0 && argc == 7) {
         long long packets = atoll(argv[3]);
         int alone = strcmp(argv[6], "one-at-a-time") == 0;
