@@ -479,7 +479,7 @@ namespace ProfilesGui {
                 }
             };
             if (inline_existing) {
-                ImGui::SeparatorText("Overwrite existing");
+                ImGui::SeparatorText("Overwrite another");
                 if (!has_other_targets) {
                     ImGui::TextDisabled("No other profile exists yet");
                 } else {
@@ -490,7 +490,7 @@ namespace ProfilesGui {
                 return;
             }
             ImGui::BeginDisabled(!can_save || !has_other_targets);
-            if (ImGui::BeginMenu("Save into existing")) {
+            if (ImGui::BeginMenu("Save into another")) {
                 overwrite_items();
                 ImGui::EndMenu();
             }
@@ -660,6 +660,10 @@ namespace ProfilesGui {
 
     bool EditingDefault() {
         return editing_profile.empty();
+    }
+
+    std::string CurrentTarget() {
+        return editing_profile.empty() ? "Default" : "\"" + editing_profile + "\"";
     }
 
     void Start(const Load &load) {

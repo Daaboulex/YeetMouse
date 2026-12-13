@@ -1347,10 +1347,10 @@ static int OnGui() {
         const float save_top_y = ImGui::GetCursorScreenPos().y;
         if (colored(can_save, can_save ? 0.78f : 0.0f, can_save ? 0.78f : 0.30f, 0.3f, "Save", {save_w, -1}))
             ProfilesGui::SaveEdited(edited);
-        explain(can_save ? (!offline_problem.empty() ? "Save to disk (backend offline)"
-                                                     : "Save to disk and apply to backend")
-                         : "No unsaved changes",
-                edit_problem);
+        std::string save_tip =
+            "Save " + ProfilesGui::CurrentTarget() +
+            (offline_problem.empty() ? " to disk and apply to backend" : " to disk (backend offline)");
+        explain(can_save ? save_tip.c_str() : "No unsaved changes", edit_problem);
 
         ImGui::SameLine(0, split_gap);
         bool open_save_more =

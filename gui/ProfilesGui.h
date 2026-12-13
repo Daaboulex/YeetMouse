@@ -14,6 +14,8 @@ namespace ProfilesGui {
 
     bool EditingDefault();
 
+    std::string CurrentTarget();
+
     void Start(const Load &load);
 
     void Frame(const Parameters &edited);

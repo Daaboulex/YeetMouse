@@ -235,6 +235,16 @@
    =profile save= stores the curve of a config file and loads it into the driver.
    =profile remove= is refused while a mouse or a running game uses the profile.
 
+   Example profile file (=/etc/yeetmouse/profiles/jump.conf=):
+   #+begin_example
+   accelMode=AccelMode_Jump
+   accel=2
+   exponent=0
+   midpoint=9.75
+   sens=0.4
+   useSmoothing=0
+   #+end_example
+
 ** Devices
    =/etc/yeetmouse/devices.conf= holds one line per mouse, keyed by its vendor and product id (and optional hardware serial =uniq== and display =name==).
    A listed mouse gets its settings as soon as it is plugged in — matching across wired USB and wireless receiver PIDs when =uniq== matches. Other mice use =/etc/yeetmouse/default.conf=.
@@ -312,7 +322,7 @@
 
 * FAQ
 ** How to set custom parameter value?
-- Ctrl + Left Click on the parameter box to start inputting the values manually.
+- Ctrl + Left Click, double-click, or right-click on any parameter slider or box to type a value manually.
 
 ** How are settings preserved between reboots?
 - Settings are stored in =/etc/yeetmouse=, see [[*Configuration model][Configuration model]].
