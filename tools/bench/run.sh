@@ -143,13 +143,43 @@ first_curve_difference() {
         END { if (!found) printf "the curves are identical; the difference is outside the curve" }' "$build/curve-$left" "$build/curve-$right"
 }
 
+# Note: only the deterministic equivalence sweep parallelizes across cores; the
+# timing loops intentionally run sequentially pinned to one core so pairs never
+# compete for boost headroom, shared L3 cache, or cross-CCD scheduling.
+sweep_parallel() {
+    local side=$1 step=$2 math=$3 out=$4
+    local jobs=${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+    [ "$jobs" -ge 1 ] 2>/dev/null || jobs=1
+    [ "$jobs" -le "$sweep_count" ] || jobs=$sweep_count
+    local chunk=$(( (sweep_count + jobs - 1) / jobs ))
+    local -a pids=() parts=()
+    local idx=0 start=0
+    while [ "$start" -lt "$sweep_count" ]; do
+        local count=$chunk
+        if [ $((start + count)) -gt "$sweep_count" ]; then
+            count=$((sweep_count - start))
+        fi
+        local part="$build/sweep/$side-$math.$idx"
+        parts+=("$part")
+        "$build/bin/$side" sweep "$step" "$start" "$count" "$sweep_packets" "$math" > "$part" &
+        pids+=("$!")
+        start=$((start + count))
+        idx=$((idx + 1))
+    done
+    for pid in "${pids[@]}"; do
+        wait "$pid"
+    done
+    cat "${parts[@]}" > "$out"
+    rm -f "${parts[@]}"
+}
+
 for rate in "${rates[@]}"; do
     step=$((1000000000 / rate))
     for side in upstream fork base; do
-        "$build/bin/$side" sweep "$step" 0 "$sweep_count" "$sweep_packets" plain > "$build/sweep/$side-plain"
+        sweep_parallel "$side" "$step" plain "$build/sweep/$side-plain"
     done
     for side in fork base; do
-        "$build/bin/$side" sweep "$step" 0 "$sweep_count" "$sweep_packets" exact > "$build/sweep/$side-exact"
+        sweep_parallel "$side" "$step" exact "$build/sweep/$side-exact"
     done
 
     echo

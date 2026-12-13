@@ -32,6 +32,8 @@ enum AccelMode {
 };
 
 #define YEETMOUSE_NAME_LEN 32
+#define YEETMOUSE_UNIQ_LEN 32
+#define YEETMOUSE_PHYS_LEN 64
 #define YEETMOUSE_MAX_PROFILES 16
 #define YEETMOUSE_MAX_DEVICES 32
 #define YEETMOUSE_MAX_CLAIMS 16
@@ -58,6 +60,7 @@ struct yeetmouse_device_args {
     __s64 pre_scale, min_time, max_time;
     __u16 vendor, product;
     __u8 disabled, fixed_time, reserved[2];
+    char uniq[YEETMOUSE_UNIQ_LEN];
 };
 
 struct yeetmouse_devices_args {
@@ -102,9 +105,88 @@ static inline const char *yeetmouse_scaling_problem(__s64 pre_scale, __s64 min_t
     return yeetmouse_times_problem(min_time, max_time, fixed_time);
 }
 
+static inline bool yeetmouse_uniq_valid(const char *uniq) {
+    int i;
+
+    for (i = 0; i < YEETMOUSE_UNIQ_LEN; i++) {
+        unsigned char c = (unsigned char) uniq[i];
+
+        if (c == '\0')
+            return true;
+        if (c < 0x21 || c > 0x7e || c == '\\')
+            return false;
+    }
+    return false;
+}
+
+static inline void yeetmouse_copy_uniq(char *out, const char *raw) {
+    int i, len = 0;
+    bool has_signal = false;
+
+    for (i = 0; i < YEETMOUSE_UNIQ_LEN; i++)
+        out[i] = '\0';
+    if (!raw)
+        return;
+    while (*raw == ' ' || *raw == '\t' || *raw == '\r' || *raw == '\n')
+        raw++;
+    for (i = 0; raw[i] != '\0' && len < YEETMOUSE_UNIQ_LEN - 1; i++) {
+        unsigned char c = (unsigned char) raw[i];
+
+        if (c < 0x20 || c > 0x7e || c == '\\')
+            continue;
+        if (c == ' ' || c == '\t')
+            c = '_';
+        out[len++] = (char) c;
+    }
+    while (len > 0 && out[len - 1] == '_')
+        out[--len] = '\0';
+    for (i = 0; i < len; i++) {
+        char c = out[i];
+
+        if (c != '0' && c != ':' && c != '-' && c != '_' && c != '.' && c != 'f' && c != 'F')
+            has_signal = true;
+    }
+    if (!has_signal)
+        for (i = 0; i < YEETMOUSE_UNIQ_LEN; i++)
+            out[i] = '\0';
+}
+
+static inline void yeetmouse_copy_phys_group(char *out, const char *raw) {
+    int i, end = 0, len = 0;
+
+    for (i = 0; i < YEETMOUSE_PHYS_LEN; i++)
+        out[i] = '\0';
+    if (!raw)
+        return;
+    for (i = 0; raw[i] != '\0'; i++)
+        end = i + 1;
+    for (i = end; i >= 7; i--) {
+        int j = i - 7;
+
+        if (raw[j] == '/' && raw[j + 1] == 'i' && raw[j + 2] == 'n' && raw[j + 3] == 'p' && raw[j + 4] == 'u' &&
+            raw[j + 5] == 't' && raw[j + 6] >= '0' && raw[j + 6] <= '9') {
+            end = j;
+            break;
+        }
+    }
+    for (i = 0; i < end && len < YEETMOUSE_PHYS_LEN - 1; i++) {
+        unsigned char c = (unsigned char) raw[i];
+
+        if (c < 0x20 || c > 0x7e || c == '\\')
+            continue;
+        if (c == ' ' || c == '\t')
+            c = '_';
+        out[len++] = (char) c;
+    }
+    while (len > 0 && out[len - 1] == '_')
+        out[--len] = '\0';
+}
+
 static inline const char *yeetmouse_device_problem(const struct yeetmouse_device_args *device) {
     if (device->disabled > 1 || device->fixed_time > 1 || device->reserved[0] != 0 || device->reserved[1] != 0)
         return "A flag is out of range";
+    if (!yeetmouse_uniq_valid(device->uniq))
+        return "The device serial is not valid";
     if (device->disabled)
         return device->profile[0] != '\0' ? "a disabled mouse names a profile" : NULL;
     if (!yeetmouse_name_valid(device->profile))

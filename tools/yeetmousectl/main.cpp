@@ -322,8 +322,21 @@ static int DeviceSet(const std::string &id, const std::string &profile, const st
         Profiles::SetupLock lock(Profiles::Root);
         uint16_t vendor = 0, product = 0;
         Profiles::ParseDeviceId(id, vendor, product);
-        Profiles::DriverApplyDevices(Profiles::Root,
-                                     Profiles::AssignDevice(Profiles::Root, *defaults, vendor, product, profile, settings));
+        std::string uniq, name;
+        try {
+            Profiles::LiveStatus status = Profiles::DriverStatus();
+            for (const Profiles::LiveMouse &mouse : status.mice) {
+                if (mouse.vendor == vendor && mouse.product == product) {
+                    uniq = mouse.uniq;
+                    name = mouse.name;
+                    break;
+                }
+            }
+        } catch (const Profiles::Refused &) {
+        }
+        Profiles::DriverApplyDevices(
+            Profiles::Root, Profiles::AssignDevice(Profiles::Root, *defaults, vendor, product, profile, settings, uniq,
+                                                   name));
     } catch (const Profiles::Refused &refused) {
         return Failed(refused);
     }

@@ -51,6 +51,35 @@ namespace Profiles {
                 throw Refused(where + ": \"" + text + "\" is not a number");
             return value;
         }
+        std::string EscapeToken(const std::string &text) {
+            std::string escaped;
+            escaped.reserve(text.size());
+            for (unsigned char c : text) {
+                if (c <= ' ' || c == '\\' || c >= 0x7f) {
+                    char oct[5];
+                    std::snprintf(oct, sizeof(oct), "\\%03o", c);
+                    escaped += oct;
+                } else {
+                    escaped += static_cast<char>(c);
+                }
+            }
+            return escaped;
+        }
+
+        std::string Unescape(const std::string &text) {
+            std::string plain;
+            for (std::size_t i = 0; i < text.size(); i++) {
+                if (text[i] == '\\' && i + 3 < text.size() &&
+                    std::all_of(text.begin() + static_cast<long>(i) + 1, text.begin() + static_cast<long>(i) + 4,
+                                [](char c) { return c >= '0' && c <= '7'; })) {
+                    plain += static_cast<char>((text[i + 1] - '0') * 64 + (text[i + 2] - '0') * 8 + (text[i + 3] - '0'));
+                    i += 3;
+                } else {
+                    plain += text[i];
+                }
+            }
+            return plain;
+        }
     }
 
     std::string DeviceId(uint16_t vendor, uint16_t product) {
@@ -107,6 +136,14 @@ namespace Profiles {
                         line.maxTime = Number(value, where);
                     else if (key == "fixedTime" && (value == "0" || value == "1"))
                         line.fixedTime = value == "1";
+                    else if (key == "uniq") {
+                        char clean[YEETMOUSE_UNIQ_LEN];
+                        yeetmouse_copy_uniq(clean, value.c_str());
+                        if (!yeetmouse_uniq_valid(value.c_str()) || clean[0] == '\0')
+                            throw Refused(where + ": \"" + word + "\" is not a valid device serial");
+                        line.uniq = clean;
+                    } else if (key == "name" && !value.empty())
+                        line.name = Unescape(value);
                     else if (key == "windowsId" && !value.empty())
                         line.windowsId = value;
                     else
@@ -116,7 +153,9 @@ namespace Profiles {
                     if (!line.disabled() && !seen.count(key))
                         throw Refused(where + ": " + key + " is missing");
                 for (const DeviceLine &earlier : lines)
-                    if (earlier.vendor == line.vendor && earlier.product == line.product)
+                    if ((earlier.vendor == line.vendor && earlier.product == line.product &&
+                         earlier.uniq == line.uniq) ||
+                        (!line.uniq.empty() && earlier.uniq == line.uniq))
                         throw Refused(where + ": " + id + " is listed twice");
                 lines.push_back(line);
             } catch (const Refused &refused) {
@@ -143,6 +182,10 @@ namespace Profiles {
                         " minTime=" + DriverHelper::FormatDriverNumber(line.minTime) +
                         " maxTime=" + DriverHelper::FormatDriverNumber(line.maxTime) +
                         " fixedTime=" + (line.fixedTime ? "1" : "0");
+            if (!line.uniq.empty())
+                text += " uniq=" + line.uniq;
+            if (!line.name.empty())
+                text += " name=" + EscapeToken(line.name);
             if (!line.windowsId.empty())
                 text += " windowsId=" + line.windowsId;
             text += "\n";
@@ -296,6 +339,9 @@ namespace Profiles {
             device.product = line.product;
             device.disabled = line.disabled();
             device.fixed_time = line.fixedTime;
+            if (line.uniq.size() >= YEETMOUSE_UNIQ_LEN)
+                throw Refused(id + ": the device serial is too long");
+            std::copy(line.uniq.begin(), line.uniq.end(), device.uniq);
             if (!line.disabled()) {
                 if (line.profile.size() >= YEETMOUSE_NAME_LEN)
                     throw Refused(id + ": the profile name is too long");
@@ -450,19 +496,9 @@ namespace Profiles {
     }
 
     namespace {
-        std::string Unescape(const std::string &text) {
-            std::string plain;
-            for (std::size_t i = 0; i < text.size(); i++) {
-                if (text[i] == '\\' && i + 3 < text.size() &&
-                    std::all_of(text.begin() + static_cast<long>(i) + 1, text.begin() + static_cast<long>(i) + 4,
-                                [](char c) { return c >= '0' && c <= '7'; })) {
-                    plain += static_cast<char>((text[i + 1] - '0') * 64 + (text[i + 2] - '0') * 8 + (text[i + 3] - '0'));
-                    i += 3;
-                } else {
-                    plain += text[i];
-                }
-            }
-            return plain;
+        bool LessDescriptiveMouseName(const std::string &name) {
+            return name.empty() || name == "unknown" ||
+                   name.find("Control") != std::string::npos || name.find("Keyboard") != std::string::npos;
         }
 
         template<typename Number>
@@ -555,6 +591,8 @@ namespace Profiles {
                     device.maxTime = fixed("max_time");
                     device.fixedTime = fixed("fixed_time") != 0;
                 }
+                if (keys.count("uniq"))
+                    device.uniq = keys["uniq"];
                 status.devices.push_back(device);
             } else if (kind == "claim" && bare.empty()) {
                 status.claims.push_back(key("profile"));
@@ -565,6 +603,10 @@ namespace Profiles {
                     mouse.receiver = StatusId(keys["receiver"], where);
                 if (keys.count("line"))
                     mouse.line = StatusId(keys["line"], where);
+                if (keys.count("uniq"))
+                    mouse.uniq = keys["uniq"];
+                if (keys.count("phys"))
+                    mouse.phys = Unescape(keys["phys"]);
                 bool use_default = false;
                 for (std::size_t i = 1; i < bare.size(); i++) {
                     if (bare[i] == "disabled")
@@ -581,7 +623,22 @@ namespace Profiles {
                 if (mouse.disabled + use_default + !mouse.profile.empty() != 1)
                     throw Refused("the driver's status " + where + " does not say which curve the mouse uses");
                 mouse.name = tail;
-                status.mice.push_back(mouse);
+                auto existing = std::find_if(status.mice.begin(), status.mice.end(), [&](const LiveMouse &seen) {
+                    if (seen.vendor != mouse.vendor || seen.product != mouse.product || seen.uniq != mouse.uniq)
+                        return false;
+                    if (!seen.phys.empty() && !mouse.phys.empty())
+                        return seen.phys == mouse.phys && seen.profile == mouse.profile &&
+                               seen.disabled == mouse.disabled && seen.claimed == mouse.claimed;
+                    return seen.name == mouse.name && seen.receiver == mouse.receiver &&
+                           seen.profile == mouse.profile && seen.disabled == mouse.disabled &&
+                           seen.claimed == mouse.claimed;
+                });
+                if (existing != status.mice.end()) {
+                    if (LessDescriptiveMouseName(existing->name) && !LessDescriptiveMouseName(mouse.name))
+                        existing->name = mouse.name;
+                } else {
+                    status.mice.push_back(mouse);
+                }
             } else {
                 throw Refused("the driver's status " + where + " is not understood: \"" + line + "\"");
             }
@@ -615,7 +672,7 @@ namespace Profiles {
 
     bool DeviceIsLive(const LiveStatus &status, const DeviceLine &line) {
         auto live = std::find_if(status.devices.begin(), status.devices.end(), [&](const LiveDevice &device) {
-            return device.vendor == line.vendor && device.product == line.product;
+            return device.vendor == line.vendor && device.product == line.product && device.uniq == line.uniq;
         });
         if (live == status.devices.end() || live->disabled != line.disabled())
             return false;
@@ -920,11 +977,20 @@ namespace Profiles {
 namespace Profiles {
     std::vector<DeviceLine> AssignDevice(const std::filesystem::path &root, const Parameters &defaults, uint16_t vendor,
                                          uint16_t product, const std::string &profile,
-                                         const std::vector<std::string> &settings) {
+                                         const std::vector<std::string> &settings, const std::string &uniq,
+                                         const std::string &name) {
         std::vector<DeviceLine> lines = LoadDevicesFile(root);
-        auto line = std::find_if(lines.begin(), lines.end(), [&](const DeviceLine &listed) {
-            return listed.vendor == vendor && listed.product == product;
-        });
+        auto line = lines.end();
+        if (!uniq.empty()) {
+            line = std::find_if(lines.begin(), lines.end(),
+                                [&](const DeviceLine &listed) { return listed.uniq == uniq; });
+        }
+        if (line == lines.end()) {
+            line = std::find_if(lines.begin(), lines.end(), [&](const DeviceLine &listed) {
+                return listed.vendor == vendor && listed.product == product &&
+                       (uniq.empty() || listed.uniq.empty());
+            });
+        }
 
         std::map<std::string, std::string> values;
         bool own = line != lines.end() && !line->disabled();
@@ -932,6 +998,12 @@ namespace Profiles {
         values["minTime"] = DriverHelper::FormatDriverNumber(own ? line->minTime : defaults.minTime);
         values["maxTime"] = DriverHelper::FormatDriverNumber(own ? line->maxTime : defaults.maxTime);
         values["fixedTime"] = (own ? line->fixedTime : defaults.fixedTime) ? "1" : "0";
+        std::string keep_uniq = !uniq.empty() ? uniq : (line != lines.end() ? line->uniq : std::string{});
+        std::string keep_name = !name.empty() ? name : (line != lines.end() ? line->name : std::string{});
+        if (!keep_uniq.empty())
+            values["uniq"] = keep_uniq;
+        if (!keep_name.empty())
+            values["name"] = EscapeToken(keep_name);
         if (line != lines.end() && !line->windowsId.empty())
             values["windowsId"] = line->windowsId;
         for (const std::string &setting : settings) {
@@ -958,10 +1030,13 @@ namespace Profiles {
         return lines;
     }
 
-    std::vector<DeviceLine> ForgetDevice(const std::filesystem::path &root, uint16_t vendor, uint16_t product) {
+    std::vector<DeviceLine> ForgetDevice(const std::filesystem::path &root, uint16_t vendor, uint16_t product,
+                                         const std::string &uniq) {
         std::vector<DeviceLine> lines = LoadDevicesFile(root);
         auto kept = std::remove_if(lines.begin(), lines.end(), [&](const DeviceLine &line) {
-            return line.vendor == vendor && line.product == product;
+            if (!uniq.empty() && line.uniq == uniq)
+                return true;
+            return line.vendor == vendor && line.product == product && (uniq.empty() || line.uniq.empty());
         });
         if (kept == lines.end())
             throw Refused("devices.conf does not list " + DeviceId(vendor, product));
@@ -1025,7 +1100,8 @@ namespace Profiles {
         std::vector<DeviceLine> lines = LoadDevicesFile(root);
         for (const DeviceLine &line : setup.devices) {
             for (const DeviceLine &listed : lines)
-                if (listed.vendor == line.vendor && listed.product == line.product)
+                if ((listed.vendor == line.vendor && listed.product == line.product && listed.uniq == line.uniq) ||
+                    (!line.uniq.empty() && listed.uniq == line.uniq))
                     throw Refused(DeviceId(line.vendor, line.product) + " is already in devices.conf; forget it first");
             lines.push_back(line);
         }

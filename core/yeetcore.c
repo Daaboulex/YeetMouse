@@ -376,14 +376,21 @@ static void status_escape(struct status_buffer *out, const char *text, const cha
 static void mouse_status_line(struct status_buffer *out, const struct profile_table *table,
                               const struct yeetcore_mouse *mouse) {
     struct device_path path = {mouse->vendor, mouse->product, mouse->through_receiver, mouse->receiver_vendor,
-                               mouse->receiver_product};
-    struct table_choice choice = table_resolve(table, &path);
+                               mouse->receiver_product, ""};
+    struct table_choice choice;
+
+    yeetmouse_copy_uniq(path.uniq, mouse->uniq);
+    choice = table_resolve(table, &path);
 
     status_printf(out, "mouse %04x:%04x", mouse->vendor, mouse->product);
     if (path.through_receiver)
         status_printf(out, " receiver=%04x:%04x", path.receiver_vendor, path.receiver_product);
     if (choice.line)
         status_printf(out, " line=%04x:%04x", choice.line->vendor, choice.line->product);
+    if (path.uniq[0])
+        status_printf(out, " uniq=%s", path.uniq);
+    if (mouse->phys && mouse->phys[0])
+        status_printf(out, " phys=%s", mouse->phys);
     if (choice.disabled)
         status_printf(out, " disabled");
     else if (choice.slot >= 0)
@@ -418,13 +425,20 @@ int yeetcore_status(struct yeetcore *core, const struct yeetcore_mouse *mice, in
     for (i = 0; i < table->device_count; i++) {
         const struct device_line *line = &table->devices[i];
 
-        if (line->disabled)
-            status_printf(&out, "device %04x:%04x disabled\n", line->vendor, line->product);
-        else
-            status_printf(&out, "device %04x:%04x profile=%s pre_scale=%lld min_time=%lld max_time=%lld fixed_time=%d\n",
+        if (line->disabled) {
+            status_printf(&out, "device %04x:%04x disabled", line->vendor, line->product);
+            if (line->uniq[0])
+                status_printf(&out, " uniq=%s", line->uniq);
+            status_printf(&out, "\n");
+        } else {
+            status_printf(&out, "device %04x:%04x profile=%s pre_scale=%lld min_time=%lld max_time=%lld fixed_time=%d",
                           line->vendor, line->product, table->profiles[line->profile].name,
                           (long long) line->device.pre_scale, (long long) line->device.min_time,
                           (long long) line->device.max_time, (int) line->device.fixed_time);
+            if (line->uniq[0])
+                status_printf(&out, " uniq=%s", line->uniq);
+            status_printf(&out, "\n");
+        }
     }
     for (i = 0; i < table->claim_count; i++)
         status_printf(&out, "claim profile=%s\n", table->profiles[table->claims[i].profile].name);

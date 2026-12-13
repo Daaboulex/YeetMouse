@@ -93,6 +93,8 @@ namespace Profiles {
         double minTime = 0;
         double maxTime = 100;
         bool fixedTime = false;
+        std::string uniq;
+        std::string name;
         std::string windowsId;
 
         bool disabled() const { return profile == Disabled; }
@@ -152,9 +154,11 @@ namespace Profiles {
 
     std::vector<DeviceLine> AssignDevice(const std::filesystem::path &root, const Parameters &defaults, uint16_t vendor,
                                          uint16_t product, const std::string &profile,
-                                         const std::vector<std::string> &settings);
+                                         const std::vector<std::string> &settings, const std::string &uniq = "",
+                                         const std::string &name = "");
 
-    std::vector<DeviceLine> ForgetDevice(const std::filesystem::path &root, uint16_t vendor, uint16_t product);
+    std::vector<DeviceLine> ForgetDevice(const std::filesystem::path &root, uint16_t vendor, uint16_t product,
+                                         const std::string &uniq = "");
 
     void SaveProfile(const std::filesystem::path &root, const std::string &name, const Parameters &params);
 
@@ -192,6 +196,7 @@ namespace Profiles {
         int64_t minTime = 0;
         int64_t maxTime = 0;
         bool fixedTime = false;
+        std::string uniq;
     };
 
     struct LiveMouse {
@@ -202,6 +207,8 @@ namespace Profiles {
         bool disabled = false;
         std::string profile;
         bool claimed = false;
+        std::string uniq;
+        std::string phys;
         std::string name;
     };
 

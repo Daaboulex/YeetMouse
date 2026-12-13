@@ -221,12 +221,19 @@ static int profiles_show(struct seq_file *m, void *unused) {
     for (i = 0; i < table->device_count; i++) {
         const struct device_line *line = &table->devices[i];
 
-        if (line->disabled)
-            seq_printf(m, "device %04x:%04x disabled\n", line->vendor, line->product);
-        else
-            seq_printf(m, "device %04x:%04x profile=%s pre_scale=%lld min_time=%lld max_time=%lld fixed_time=%d\n",
+        if (line->disabled) {
+            seq_printf(m, "device %04x:%04x disabled", line->vendor, line->product);
+            if (line->uniq[0])
+                seq_printf(m, " uniq=%s", line->uniq);
+            seq_putc(m, '\n');
+        } else {
+            seq_printf(m, "device %04x:%04x profile=%s pre_scale=%lld min_time=%lld max_time=%lld fixed_time=%d",
                        line->vendor, line->product, table->profiles[line->profile].name, line->device.pre_scale,
                        line->device.min_time, line->device.max_time, line->device.fixed_time);
+            if (line->uniq[0])
+                seq_printf(m, " uniq=%s", line->uniq);
+            seq_putc(m, '\n');
+        }
     }
     for (i = 0; i < table->claim_count; i++)
         seq_printf(m, "claim profile=%s\n", table->profiles[table->claims[i].profile].name);

@@ -11,8 +11,8 @@
 _Static_assert(MAX_LUT_ARRAY_SIZE == YEETMOUSE_LUT_POINTS, "the ioctl lookup table must match the driver's");
 _Static_assert(sizeof(struct yeetmouse_curve_args) == 4168, "the curve ABI must have no implicit padding");
 _Static_assert(sizeof(struct yeetmouse_profile_args) == 8536, "the profile ABI must have no implicit padding");
-_Static_assert(sizeof(struct yeetmouse_device_args) == 64, "the device ABI must have no implicit padding");
-_Static_assert(sizeof(struct yeetmouse_devices_args) == 2056, "the device table ABI must have no implicit padding");
+_Static_assert(sizeof(struct yeetmouse_device_args) == 96, "the device ABI must have no implicit padding");
+_Static_assert(sizeof(struct yeetmouse_devices_args) == 3080, "the device table ABI must have no implicit padding");
 
 static const char *curve_from_args(struct accel_curve *curve, const struct yeetmouse_curve_args *args) {
     if (args->mode >= AccelMode_Count)
@@ -108,21 +108,51 @@ int table_find(const struct profile_table *table, const char *name) {
     return -1;
 }
 
-static const struct device_line *table_line(const struct profile_table *table, __u16 vendor, __u16 product) {
+static const struct device_line *table_line(const struct profile_table *table, __u16 vendor, __u16 product,
+                                            const char *uniq) {
     int i;
 
-    for (i = 0; i < table->device_count; i++)
-        if (table->devices[i].vendor == vendor && table->devices[i].product == product)
-            return &table->devices[i];
+    for (i = 0; i < table->device_count; i++) {
+        const struct device_line *line = &table->devices[i];
+
+        if (line->vendor == vendor && line->product == product &&
+            strncmp(line->uniq, uniq, YEETMOUSE_UNIQ_LEN) == 0)
+            return line;
+    }
+    return NULL;
+}
+
+static const struct device_line *table_line_by_uniq(const struct profile_table *table, const char *uniq) {
+    int i;
+
+    if (!uniq || uniq[0] == '\0')
+        return NULL;
+    for (i = 0; i < table->device_count; i++) {
+        const struct device_line *line = &table->devices[i];
+
+        if (line->uniq[0] != '\0' && strncmp(line->uniq, uniq, YEETMOUSE_UNIQ_LEN) == 0)
+            return line;
+    }
     return NULL;
 }
 
 struct table_choice table_resolve(const struct profile_table *table, const struct device_path *path) {
     struct table_choice choice = {false, false, -1, NULL, NULL, NULL};
-    const struct device_line *line = table_line(table, path->vendor, path->product);
+    const struct device_line *line = NULL;
 
-    if (!line && path->through_receiver)
-        line = table_line(table, path->receiver_vendor, path->receiver_product);
+    if (path->uniq[0] != '\0') {
+        line = table_line(table, path->vendor, path->product, path->uniq);
+        if (!line)
+            line = table_line_by_uniq(table, path->uniq);
+    }
+    if (!line)
+        line = table_line(table, path->vendor, path->product, "");
+    if (!line && path->through_receiver) {
+        if (path->uniq[0] != '\0')
+            line = table_line(table, path->receiver_vendor, path->receiver_product, path->uniq);
+        if (!line)
+            line = table_line(table, path->receiver_vendor, path->receiver_product, "");
+    }
     choice.line = line;
 
     if (line && line->disabled) {
@@ -193,9 +223,13 @@ int table_set_devices(struct profile_table *table, const struct yeetmouse_device
 
         if (yeetmouse_device_problem(device))
             return -EINVAL;
-        for (j = 0; j < i; j++)
-            if (args->devices[j].vendor == device->vendor && args->devices[j].product == device->product)
+        for (j = 0; j < i; j++) {
+            bool same_id = args->devices[j].vendor == device->vendor && args->devices[j].product == device->product;
+            bool same_uniq = strncmp(args->devices[j].uniq, device->uniq, YEETMOUSE_UNIQ_LEN) == 0;
+
+            if ((same_id && same_uniq) || (device->uniq[0] != '\0' && same_uniq))
                 return -EINVAL;
+        }
         if (!device->disabled && table_find(table, device->profile) < 0)
             return -ENOENT;
     }
@@ -209,6 +243,7 @@ int table_set_devices(struct profile_table *table, const struct yeetmouse_device
         line->product = device->product;
         line->disabled = device->disabled;
         line->profile = device->disabled ? -1 : table_find(table, device->profile);
+        memcpy(line->uniq, device->uniq, YEETMOUSE_UNIQ_LEN);
         if (!device->disabled) {
             line->device.pre_scale = device->pre_scale;
             line->device.min_time = device->min_time;

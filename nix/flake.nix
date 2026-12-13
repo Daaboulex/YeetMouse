@@ -58,6 +58,7 @@
               glfw
               libGL
               libevdev
+              systemdLibs
               libxkbcommon
               wayland
               zenity

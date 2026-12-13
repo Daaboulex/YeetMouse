@@ -37,6 +37,8 @@ struct yeetmouse_device {
     struct input_id id;
     bool through_receiver;
     __u16 receiver_vendor, receiver_product;
+    char uniq[YEETMOUSE_UNIQ_LEN];
+    char phys[YEETMOUSE_PHYS_LEN];
     char name[128];
     struct yeetmouse_stream stream;
 };

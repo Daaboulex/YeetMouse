@@ -294,11 +294,20 @@ namespace ProfilesGui {
             }
         }
 
-        const Profiles::DeviceLine *FileLine(uint16_t vendor, uint16_t product) {
+        const Profiles::DeviceLine *FileLine(uint16_t vendor, uint16_t product, const std::string &uniq = "") {
+            if (!uniq.empty()) {
+                for (const Profiles::DeviceLine &line : view.lines)
+                    if (line.uniq == uniq)
+                        return &line;
+            }
             for (const Profiles::DeviceLine &line : view.lines)
-                if (line.vendor == vendor && line.product == product)
+                if (line.vendor == vendor && line.product == product && (uniq.empty() || line.uniq.empty()))
                     return &line;
             return nullptr;
+        }
+
+        const Profiles::DeviceLine *FileLineForMouse(const Profiles::LiveMouse &mouse) {
+            return FileLine(mouse.vendor, mouse.product, mouse.uniq);
         }
 
         Parameters DeviceSettingsFor(const std::string &profile) {
@@ -425,24 +434,26 @@ namespace ProfilesGui {
         }
 
         void Assign(uint16_t vendor, uint16_t product, const std::string &profile,
-                    const std::vector<std::string> &settings) {
+                    const std::vector<std::string> &settings, const std::string &uniq = "",
+                    const std::string &name = "") {
             if (!view.defaults) {
                 Message(view.defaults_problem);
                 return;
             }
             try {
                 Profiles::SetupLock lock(Profiles::Root);
-                ApplyDevices(Profiles::AssignDevice(Profiles::Root, *view.defaults, vendor, product, profile, settings));
+                ApplyDevices(
+                    Profiles::AssignDevice(Profiles::Root, *view.defaults, vendor, product, profile, settings, uniq, name));
             } catch (const Profiles::Refused &refused) {
                 Message(refused.what());
             }
             Refresh(true);
         }
 
-        void Forget(uint16_t vendor, uint16_t product) {
+        void Forget(uint16_t vendor, uint16_t product, const std::string &uniq = "") {
             try {
                 Profiles::SetupLock lock(Profiles::Root);
-                ApplyDevices(Profiles::ForgetDevice(Profiles::Root, vendor, product));
+                ApplyDevices(Profiles::ForgetDevice(Profiles::Root, vendor, product, uniq));
             } catch (const Profiles::Refused &refused) {
                 Message(refused.what());
             }
@@ -469,10 +480,11 @@ namespace ProfilesGui {
                 for (const Profiles::LiveMouse &mouse : view.status->mice) {
                     if (mouse.disabled || mouse.claimed)
                         continue;
-                    const Profiles::DeviceLine *own = FileLine(mouse.vendor, mouse.product);
+                    const Profiles::DeviceLine *own = FileLineForMouse(mouse);
                     lines = Profiles::AssignDevice(
                         Profiles::Root, *view.defaults, mouse.vendor, mouse.product, profile,
-                        own && !own->disabled() ? LineSettings(*own) : std::vector<std::string>{});
+                        own && !own->disabled() ? LineSettings(*own) : std::vector<std::string>{}, mouse.uniq,
+                        mouse.name);
                 }
                 ApplyDevices(lines);
             } catch (const Profiles::Refused &refused) {
@@ -806,6 +818,8 @@ namespace ProfilesGui {
             uint16_t product = 0;
             std::string profile;
             std::vector<std::string> settings;
+            std::string uniq;
+            std::string name;
         };
         std::optional<PendingDeviceAction> action;
 
@@ -815,46 +829,60 @@ namespace ProfilesGui {
             ImGui::TextDisabled("No mouse connected");
         for (const Profiles::LiveMouse &mouse : view.status->mice) {
             std::string id = Profiles::DeviceId(mouse.vendor, mouse.product);
-            bool open = ImGui::BeginMenu((mouse.name + " (" + id + ")").c_str());
-            ImGui::SetItemTooltip("Set profile and DPI for this mouse");
+            std::string menu_label = mouse.name + " (" + id + ")";
+            bool open = ImGui::BeginMenu(menu_label.c_str());
+            if (!mouse.uniq.empty())
+                ImGui::SetItemTooltip("Set profile and DPI for this mouse (serial %s)", mouse.uniq.c_str());
+            else
+                ImGui::SetItemTooltip("Set profile and DPI for this mouse");
             if (!open)
                 continue;
-            const Profiles::DeviceLine *own = FileLine(mouse.vendor, mouse.product);
+            const Profiles::DeviceLine *own = FileLineForMouse(mouse);
             const Profiles::DeviceLine *shared =
                 mouse.receiver ? FileLine(mouse.receiver->first, mouse.receiver->second) : nullptr;
             std::string current = own ? own->profile : "";
+            if (own && (own->vendor != mouse.vendor || own->product != mouse.product)) {
+                ImGui::TextDisabled("Matched by serial %s (%s)", mouse.uniq.c_str(),
+                                    Profiles::DeviceId(own->vendor, own->product).c_str());
+                ImGui::Separator();
+            }
             std::string fallback =
                 shared ? "Receiver " + Profiles::DeviceId(mouse.receiver->first, mouse.receiver->second) + ": " +
                              shared->profile
                        : std::string("Default");
             if (ImGui::MenuItem(fallback.c_str(), nullptr, current.empty()) && own)
-                action = PendingDeviceAction{DeviceActionKind::Forget, mouse.vendor, mouse.product, {}, {}};
+                action = PendingDeviceAction{DeviceActionKind::Forget, mouse.vendor, mouse.product, {}, {},
+                                             mouse.uniq, mouse.name};
             ImGui::SetItemTooltip(shared ? "Inherit the receiver's profile and DPI"
                                          : "Use Default config");
             for (const auto &[name, params] : view.files) {
                 if (ImGui::MenuItem(name.c_str(), nullptr, current == name))
                     action = PendingDeviceAction{
                         DeviceActionKind::Assign, mouse.vendor, mouse.product, name,
-                        own && !own->disabled() ? LineSettings(*own) : std::vector<std::string>{}};
+                        own && !own->disabled() ? LineSettings(*own) : std::vector<std::string>{}, mouse.uniq,
+                        mouse.name};
                 ImGui::SetItemTooltip("Assign %s to this mouse", name.c_str());
             }
             if (ImGui::MenuItem("Disabled", nullptr, current == Profiles::Disabled))
                 action = PendingDeviceAction{
-                    DeviceActionKind::Assign, mouse.vendor, mouse.product, Profiles::Disabled, {}};
+                    DeviceActionKind::Assign, mouse.vendor, mouse.product, Profiles::Disabled, {}, mouse.uniq,
+                    mouse.name};
             ImGui::SetItemTooltip("Pass raw input through without acceleration");
             ImGui::Separator();
             if (!own && shared && !shared->disabled()) {
                 if (ImGui::MenuItem("Split from receiver"))
                     action = PendingDeviceAction{
-                        DeviceActionKind::Assign, mouse.vendor, mouse.product, shared->profile, LineSettings(*shared)};
+                        DeviceActionKind::Assign, mouse.vendor, mouse.product, shared->profile, LineSettings(*shared),
+                        mouse.uniq, mouse.name};
                 ImGui::SetItemTooltip("Give this mouse its own devices.conf entry");
             }
             const Profiles::DeviceLine *timed = own ? own : shared;
             ImGui::BeginDisabled(!timed || timed->disabled());
             if (ImGui::MenuItem(show_raw_accel ? "DPI & timing..." : "DPI...")) {
                 device_settings = *timed;
-                device_settings_title = own ? id : "Receiver " + Profiles::DeviceId(timed->vendor, timed->product) +
-                                                       " (shared)";
+                device_settings_title = own ? (mouse.name + " (" + id + ")")
+                                            : "Receiver " + Profiles::DeviceId(timed->vendor, timed->product) +
+                                                  " (shared)";
                 open_device_settings = true;
             }
             ImGui::EndDisabled();
@@ -868,6 +896,8 @@ namespace ProfilesGui {
         for (const Profiles::DeviceLine &line : view.lines) {
             std::pair<uint16_t, uint16_t> id{line.vendor, line.product};
             if (std::any_of(view.status->mice.begin(), view.status->mice.end(), [&](const Profiles::LiveMouse &mouse) {
+                    if (!line.uniq.empty() && mouse.uniq == line.uniq)
+                        return true;
                     return std::pair<uint16_t, uint16_t>{mouse.vendor, mouse.product} == id || mouse.receiver == id;
                 }))
                 continue;
@@ -875,12 +905,17 @@ namespace ProfilesGui {
                 ImGui::SeparatorText("Not connected");
                 header = true;
             }
-            std::string label = Profiles::DeviceId(line.vendor, line.product) + ": " + line.profile;
+            std::string id_str = Profiles::DeviceId(line.vendor, line.product);
+            std::string label = (line.name.empty() ? id_str : line.name + " (" + id_str + ")") + ": " + line.profile;
             bool open = ImGui::BeginMenu(label.c_str());
-            ImGui::SetItemTooltip("Disconnected device saved in devices.conf");
+            if (!line.uniq.empty())
+                ImGui::SetItemTooltip("Disconnected device saved in devices.conf (serial %s)", line.uniq.c_str());
+            else
+                ImGui::SetItemTooltip("Disconnected device saved in devices.conf");
             if (open) {
                 if (ImGui::MenuItem("Forget"))
-                    action = PendingDeviceAction{DeviceActionKind::Forget, line.vendor, line.product, {}, {}};
+                    action = PendingDeviceAction{DeviceActionKind::Forget, line.vendor, line.product, {}, {}, line.uniq,
+                                                 line.name};
                 ImGui::SetItemTooltip("Remove this entry from devices.conf");
                 ImGui::EndMenu();
             }
@@ -889,9 +924,9 @@ namespace ProfilesGui {
 
         if (action) {
             if (action->kind == DeviceActionKind::Forget)
-                Forget(action->vendor, action->product);
+                Forget(action->vendor, action->product, action->uniq);
             else
-                Assign(action->vendor, action->product, action->profile, action->settings);
+                Assign(action->vendor, action->product, action->profile, action->settings, action->uniq, action->name);
         }
     }
 
@@ -993,11 +1028,14 @@ namespace ProfilesGui {
                                                     : "Mice use mixed profiles";
                     ImGui::TextColored(Notice, "%s", active_text.c_str());
                     WrappedTooltip(mouse_list);
+                    std::string assign_label = active_mice == 1
+                                                   ? "Use for this mouse"
+                                                   : "Use for all (" + std::to_string(active_mice) + ") mice";
                     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.36f, 0.56f, 0.65f));
                     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.48f, 0.78f, 0.85f));
                     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.54f, 0.90f, 1.0f));
                     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-                    if (ImGui::Button("Use for all mice", {-1, 0}))
+                    if (ImGui::Button(assign_label.c_str(), {-1, 0}))
                         AssignConnectedMice(editing_profile);
                     ImGui::PopStyleVar();
                     ImGui::PopStyleColor(3);
@@ -1302,7 +1340,7 @@ namespace ProfilesGui {
             }
             if (ImGui::Button("Save", {120, 0})) {
                 Assign(device_settings.vendor, device_settings.product, device_settings.profile,
-                       LineSettings(device_settings));
+                       LineSettings(device_settings), device_settings.uniq, device_settings.name);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SetItemTooltip("Write these to devices.conf and the driver");

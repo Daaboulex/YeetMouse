@@ -21,13 +21,17 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake libglfw3-dev libevdev-dev "linux-headers-$(uname -r)"
+          sudo apt-get install -y cmake pkg-config libglfw3-dev libevdev-dev libsystemd-dev "linux-headers-$(uname -r)"
 
       - name: Build driver
         run: make driver
 
       - name: Build GUI
         run: make GUI
+        if: ${{ !cancelled() }}
+
+      - name: Build tray
+        run: make tray
         if: ${{ !cancelled() }}
 
       - name: Build yeetmousectl

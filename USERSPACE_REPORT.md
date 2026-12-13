@@ -101,6 +101,15 @@ are grabbed with `EVIOCGRAB` and re-emitted through a uinput mirror:
 - buttons, wheel (including hi-res), misc and sync events pass through;
   `REL_X`/`REL_Y` are replaced by the transformed pair, and a device whose
   `devices.conf` line is `disabled` passes through raw.
+- **Stable cross-transport identity (`uniq=`, `phys=`, `name=`):** status
+  output emits the device serial (`uniq=`, rejecting degenerate zeroes/FFs)
+  and sysfs physical topology root (`phys=`, stripped of trailing `/inputN`)
+  before `name=`. Both backends resolve devices by `(vid, pid, uniq)` first,
+  then non-empty `uniq` across transports (keeping the same profile when
+  switching a mouse between a USB cable and its wireless receiver), then
+  `(vid, pid, "")` and receiver fallback. Sibling HID interfaces sharing a
+  physical root are deduplicated in status views, and `devices.conf` persists
+  escaped `name=` labels so offline mice stay named in the GUI and CLI.
 
 ### Timing
 
@@ -235,6 +244,21 @@ The audit of the GUI found and this port fixes:
   point removal popup state reset, and `ConfigHelper::ImportAny` empty-line /
   missing-`=` parsing bounds.
 
+- **Breeze desktop and tray icons + `yeetmouse-tray`:** refreshed
+  `media/yeetmouse.svg`, `media/yeetmouse.png`, and `gui/WindowIcon.h` with
+  Breeze Graphite/Silver styling and shortened YeetMouse accents, plus four
+  1:1 square tray icons (`media/yeetmouse-tray-{active,claimed,paused,offline}.svg`).
+  `tray/yeetmouse-tray.cpp` adds an optional `sd-bus` `StatusNotifierItem` +
+  `com.canonical.dbusmenu` tray companion with in-memory Pause/Resume (without
+  mutating `devices.conf`), profile switching, per-mouse assignments,
+  reload, and quick GUI launch.
+- **Zero non-ImGui compiler warnings & UI layout cleanup:** fixed all
+  `-Wmissing-field-initializers` and compiler warnings across `daemon/`,
+  `tools/yeetmousectl/`, `tray/`, `gui/`, `tests/`, and `driver/`; compacted
+  the profile picker row and clarified multi-mouse/single-mouse CTA labels
+  (`"Use for this mouse"` vs `"Use for all (N) mice"`), saved offline device
+  names, and hover descriptions.
+
 Known remaining limitations, inherent to the GLFW/ImGui stack: the
 clipboard selection is owned by the window on Wayland (copy, close, and
 it is gone), and the mouse-speed probe reads logical coordinates, so at
@@ -243,21 +267,20 @@ factor.
 
 ## Packaging
 
-- **NixOS** (`nix/`): `package.nix` builds `yeetmoused`, `yeetmousectl`
-  and the GUI with no kernel at all; the optional module moved to
-  `driver.nix`. `hardware.yeetmouse.backend` selects the implementation
-  and defaults to `"userspace"`: `yeetmoused.service` runs the daemon as
-  a system service on `/run/yeetmouse.sock`, udev rules give the
-  `yeetmouse` group the uinput mirror and the mouse event nodes, and the
-  existing `yeetmouse.service` seeds and applies the same
-  `/etc/yeetmouse` through `yeetmousectl`, which now talks to the daemon.
-  `"kernel"` keeps the module, its udev rule and the oneshot apply
-  service unchanged.
-- **Distributions** (`Makefile`, `install_files/`): `make userspace`
-  builds the daemon and the tools, `install_userspace` installs both,
-  `install_service` carries `yeetmoused.service`, and the udev rules give
-  the group its devices. The kernel module and its DKMS path are
-  untouched.
+- **NixOS** (`nix/`): `package.nix` builds `yeetmoused`, `yeetmousectl`,
+  `yeetmouse-tray`, and the GUI with no kernel at all; the optional module
+  moved to `driver.nix`. `hardware.yeetmouse.backend` selects the
+  implementation and defaults to `"userspace"`: `yeetmoused.service` runs
+  the daemon as a system service on `/run/yeetmouse.sock`, udev rules give
+  the `yeetmouse` group the uinput mirror and the mouse event nodes, and the
+  existing `yeetmouse.service` seeds and applies the same `/etc/yeetmouse`
+  through `yeetmousectl`, which now talks to the daemon. `hardware.yeetmouse.tray.enable`
+  starts `yeetmouse-tray` as a systemd graphical user service. `"kernel"`
+  keeps the module, its udev rule and the oneshot apply service unchanged.
+- **Distributions** (`Makefile`, `install.sh`, `install_files/`): `make userspace`
+  builds the daemon, `yeetmouse-tray`, and the tools, `install_userspace`
+  installs them, `install_service` carries `yeetmoused.service`, and `install.sh`
+  adds `/usr/local/sbin:/usr/sbin:/sbin` to `$PATH` when probing `dkms`.
 
 ## Measured latency
 
@@ -315,20 +338,64 @@ nanoseconds, pooled over 3 rounds of 10,000 packets per curve.
 
 ### What the numbers say
 
-- **The engine is one to two percent of the pipeline.** The engine alone
-  costs 22–115 ns; the pipeline's p50 is 1.5–2.4 µs. The difference is
-  what the port adds around the math: event ingestion, the syscall into
-  the kernel's input core and the uinput write, on packets a millisecond
-  (or 125 µs) apart — cold caches and a syscall entry each time.
-- **8000 Hz costs less per packet than 1000 Hz** (p50 1.5 µs vs 2.3 µs):
-  at 1 kHz the CPU sinks into deeper idle between packets and pays a
-  longer wake-up; at 125 µs spacing it stays warm.
-- **The daemon never becomes the bottleneck.** A p50 of 2.4 µs against a
-  125 µs inter-arrival time is under two percent of one core at 8 kHz;
-  the p99 stays near 3 µs. The tails (p99.9 near 10 µs, rare maxima up
-  to a few hundred µs) are scheduler and interrupt noise on a machine
-  that also runs everything else — the same noise the kernel-path
-  measurements carry.
+- **The engine is one to two percent of the pipeline.** On `aarch64-linux`,
+  the engine alone costs 22–115 ns while the pipeline's p50 is 1.5–2.4 µs.
+  On `x86_64-linux` (core 2 pinned, `clang 21.1.8` with kernel ThinLTO flags),
+  the engine alone costs 16.7–50.6 ns (vs 26.3–47.9 ns on
+  upstream `78dcd0d`) while the `/dev/uinput` pipeline's p50 is **990–1040 ns**
+  (~1 µs) at both 1000 Hz and 8000 Hz (`p99` 1.86–1.99 µs at 1000 Hz and
+  1.45–1.51 µs at 8000 Hz).
+- **8000 Hz costs less per packet than 1000 Hz** (on ARM p50 1.5 µs vs
+  2.3 µs; on x86_64 p99 1.45–1.51 µs vs 1.86–1.99 µs): at 1 kHz the CPU sinks
+  deeper into idle between packets and pays a wake-up cost, while at 125 µs
+  spacing caches stay warm.
+- **Zero crashes and zero kernel-flag warnings on x86_64:** across 4,000
+  generated settings in `tools/bench/run.sh`, upstream `78dcd0d` emits 3
+  compiler warnings and crashes with `SIGFPE` (signal 8) on 8 settings
+  (`133, 313, 493, 1513, 1693, 1873, 2053, 2982`), whereas the fork builds
+  with **0** warnings, matches upstream identically on all valid baseline
+  cases (`2455` at 1000 Hz, `2457` at 8000 Hz), refuses `449` invalid
+  combinations explicitly, and matches the base commit byte-for-byte on all
+  `1,000` fork-only settings.
+
+#### `x86_64-linux` reference (`clang 21.1.8`, kernel ThinLTO flags)
+
+One-at-a-time packet timing (ns per packet, median and IQR over 30 paired rounds × 4,000,000 packets, core 2 pinned):
+
+| Curve       | Upstream (1 kHz) | Fork (1 kHz)   | Fork Exact (1 kHz) | Upstream (8 kHz) | Fork (8 kHz)   | Fork Exact (8 kHz) |
+|-------------|------------------|----------------|--------------------|------------------|----------------|--------------------|
+| current     | 26.32 (0.05)     | 16.70 (0.04)   | 16.70 (0.02)       | 26.34 (0.02)     | 16.70 (0.02)   | 16.70 (0.03)       |
+| linear      | 31.30 (0.05)     | 33.48 (0.11)   | 38.07 (0.07)       | 31.33 (0.01)     | 33.47 (0.12)   | 38.11 (0.03)       |
+| power       | 47.64 (0.07)     | 50.56 (0.05)   | 59.58 (0.08)       | 47.65 (0.03)     | 50.60 (0.03)   | 59.62 (0.03)       |
+| classic     | 47.86 (0.06)     | 50.02 (0.08)   | 59.05 (0.06)       | 47.89 (0.02)     | 50.09 (0.03)   | 59.11 (0.04)       |
+| motivity    | 30.46 (0.05)     | 32.20 (0.05)   | 37.01 (0.06)       | 29.14 (0.02)     | 30.65 (0.02)   | 35.44 (0.04)       |
+| synchronous | 39.99 (0.06)     | 42.32 (0.09)   | 47.24 (0.07)       | 40.03 (0.02)     | 42.40 (0.06)   | 47.30 (0.02)       |
+| natural     | 46.26 (0.07)     | 48.57 (0.06)   | 53.29 (0.06)       | 39.90 (0.01)     | 42.34 (0.03)   | 47.10 (0.03)       |
+| jump        | 30.82 (0.06)     | 32.27 (0.04)   | 37.24 (0.05)       | 30.50 (0.01)     | 31.93 (0.03)   | 36.94 (0.02)       |
+
+Real `/dev/uinput` userspace pipeline (ns, pooled over 3 rounds × 10,000 paced packets):
+
+| Curve       | Rate     | min |  p50 |  p95 |  p99 | p99.9 |   max |
+|-------------|----------|-----|------|------|------|-------|-------|
+| current     | 1000 Hz  | 490 |  990 | 1420 | 1860 |  6859 | 11520 |
+| linear      | 1000 Hz  | 730 | 1010 | 1430 | 1940 |  6330 | 13060 |
+| power       | 1000 Hz  | 760 | 1040 | 1460 | 1990 |  6470 | 18720 |
+| classic     | 1000 Hz  | 760 | 1030 | 1460 | 1930 |  6170 | 10410 |
+| motivity    | 1000 Hz  | 720 | 1009 | 1440 | 1910 |  6010 | 13880 |
+| synchronous | 1000 Hz  | 750 | 1020 | 1450 | 1940 |  6370 | 10390 |
+| natural     | 1000 Hz  | 740 | 1020 | 1460 | 1930 |  6190 | 11910 |
+| jump        | 1000 Hz  | 730 | 1010 | 1440 | 1910 |  6600 |  9900 |
+| current     | 8000 Hz  | 710 |  990 | 1410 | 1450 |  5820 | 10070 |
+| linear      | 8000 Hz  | 730 | 1010 | 1430 | 1470 |  5969 |  9739 |
+| power       | 8000 Hz  | 760 | 1039 | 1460 | 1510 |  6270 | 22200 |
+| classic     | 8000 Hz  | 760 | 1030 | 1460 | 1490 |  6770 | 32000 |
+| motivity    | 8000 Hz  | 730 | 1010 | 1430 | 1470 |  6060 |  9810 |
+| synchronous | 8000 Hz  | 740 | 1020 | 1440 | 1490 |  6710 | 17550 |
+| natural     | 8000 Hz  | 740 | 1020 | 1450 | 1490 |  6460 | 10080 |
+| jump        | 8000 Hz  | 740 | 1010 | 1430 | 1490 |  7450 | 25910 |
+
+- **The daemon never becomes the bottleneck.** Even at 8000 Hz (125 µs budget),
+  a 1.0 µs p50 (`~0.8%` of one core) and 1.5 µs p99 leave wide headroom.
 - **The kernel path pays the same input-core work.** The kernel module's
   numbers above are the engine only; delivering its packets through the
   input core to libinput costs the same class of syscall and copy the
@@ -366,15 +433,19 @@ nanoseconds, pooled over 3 rounds of 10,000 packets per curve.
 - `YeetMouseTests` (including `TestUserspaceParity`, `TestDaemonIPC`, and
   GUI curve/config crash regression checks): passes cleanly, including under
   Clang ASan + UBSan (`-fno-sanitize-recover=all`).
-- `tools/proofs` under CBMC 6.11.0 (`tests/proofs/run.sh`, verified on `x86_64-linux`):
+- `tests/proofs/run.sh` under CBMC (`x86_64-linux`):
   all 6 formal proofs hold with zero failures (`div_defined` 0/35,
   `mul_guard` 0/16, `pow_guard` 0/75, `accel_lut` 0/3542, `lut_parse`
-  0/3543, `power_constants` 0/3912).
+  0/3543, `power_constants` 0/3908).
+- Upstream `AndyFilter/YeetMouse` open issue audit (`#6`, `#53`, `#78`,
+  `#101`, `#102`, `#106`, `#109`, `#114`, `#115`): verified/resolved in
+  this fork across NixOS anisotropy options, `/sbin` `dkms` `$PATH` in
+  `install.sh`, fixed-point division/overflow guards, locked/EAC kernel
+  `yeetmoused` support, and cross-transport device identity (`uniq=`/`phys=`).
 - `tools/bench/run.sh`: the fork's output equals upstream's and the
-  pre-port baseline's on every generated setting at 1000 Hz and 8000 Hz,
-  and the userspace pipeline's latency table above.
-- `nix build ./nix` produces `result/bin/yeetmoused` and
-  `result/bin/yeetmousectl`; `nix flake check ./nix` passes; the end-to-end
-  check on real uinput devices (inject a virtual mouse, grab it, verify
-  the mirror's transformed motion and untouched buttons and wheel) was
-  run on this machine.
+  base commit's on every generated setting at 1000 Hz and 8000 Hz,
+  with `0` driver compiler warnings (`3` upstream) and the real
+  `/dev/uinput` pipeline tables above.
+- `nix build ./nix` produces `yeetmouse`, `yeetmoused`, `yeetmousectl`,
+  and `yeetmouse-tray`; `nix flake check ./nix` passes; `nix build ./nix#yeetmouse-driver`
+  compiles the kernel module against Linux `6.18.67` with zero warnings.

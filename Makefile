@@ -19,6 +19,10 @@ SVG_ICON_FILE := media/yeetmouse.svg
 YEETMOUSECTLDIR=$(shell pwd)/tools/yeetmousectl
 DAEMONDIR?=$(shell pwd)/daemon
 DAEMON_BINARY := yeetmoused
+TRAYDIR?=$(shell pwd)/tray
+TRAY_BINARY := yeetmouse-tray
+TRAY_INSTALL_NAME := yeetmouse-tray
+TRAY_STATUS_ICONS := media/yeetmouse-tray-active.svg media/yeetmouse-tray-claimed.svg media/yeetmouse-tray-paused.svg media/yeetmouse-tray-offline.svg
 
 # Where kernel drivers are going to be installed
 MODULEDIR?=/lib/modules/$(shell uname -r)/kernel/drivers/usb
@@ -30,9 +34,10 @@ ARCH := $(shell uname -m)
 
 .PHONY: driver
 .PHONY: GUI
+.PHONY: tray
 .PHONY: yeetmoused
 .PHONY: userspace
-.PHONY: install_userspace install_gui install_gui_files install_gui_optional remove_gui remove_userspace install_config install_service remove_service install_uninstaller remove_uninstaller
+.PHONY: install_userspace install_gui install_gui_files install_gui_optional install_tray install_tray_files install_tray_optional remove_gui remove_tray remove_userspace install_config install_service remove_service install_uninstaller remove_uninstaller
 
 default: driver yeetmousectl
 
@@ -43,6 +48,12 @@ GUI:
 	@echo -e "\n::\033[32m Building GUI application\033[0m"
 	@echo "========================================"
 	$(MAKE) -C "$(GUIDIR)" M="$(GUIDIR)"
+	@echo "DONE!"
+
+tray:
+	@echo -e "\n::\033[32m Building tray companion\033[0m"
+	@echo "========================================"
+	$(MAKE) -C "$(TRAYDIR)"
 	@echo "DONE!"
 
 yeetmousectl:
@@ -141,6 +152,33 @@ remove_gui:
 	rm -f $(DESTDIR)/usr/share/icons/hicolor/256x256/apps/yeetmouse.png
 	rm -f $(DESTDIR)/usr/share/icons/hicolor/scalable/apps/yeetmouse.svg
 
+install_tray_files:
+	@echo -e "\n::\033[34m Installing tray companion\033[0m"
+	@echo "====================================================="
+	install -m 755 -v -D tray/$(TRAY_BINARY) $(DESTDIR)/usr/bin/$(TRAY_INSTALL_NAME)
+	install -m 755 -v -d $(DESTDIR)/usr/share/icons/hicolor/scalable/status
+	install -m 644 -v $(TRAY_STATUS_ICONS) $(DESTDIR)/usr/share/icons/hicolor/scalable/status/
+
+install_tray:
+	$(MAKE) tray
+	$(MAKE) install_tray_files
+
+install_tray_optional:
+	@echo -e "\n::\033[34m Attempting optional tray companion build/install\033[0m"
+	@echo "====================================================="
+	@if $(MAKE) tray; then \
+		$(MAKE) install_tray_files; \
+		echo "Tray companion installed."; \
+	else \
+		echo "Tray companion skipped (missing libsystemd development files)."; \
+	fi
+
+remove_tray:
+	@echo -e "\n::\033[34m Removing tray companion\033[0m"
+	@echo "====================================================="
+	rm -f $(DESTDIR)/usr/bin/$(TRAY_INSTALL_NAME)
+	rm -f $(DESTDIR)/usr/share/icons/hicolor/scalable/status/yeetmouse-tray-*.svg
+
 install_userspace: yeetmoused yeetmousectl
 	@echo -e "\n::\033[34m Installing userspace tools\033[0m"
 	@echo "====================================================="
@@ -205,4 +243,4 @@ manual_install_msg:
 	@echo "Please do not install the driver using this method. Use a distribution package as it tracks the files installed and can remove them afterwards. If you are 100% sure, you want to do this, find the correct target in the Makefile."
 	@echo "Exiting."
 
-uninstall: driver_uninstall remove_userspace remove_service remove_gui remove_uninstaller
+uninstall: driver_uninstall remove_userspace remove_service remove_gui remove_tray remove_uninstaller

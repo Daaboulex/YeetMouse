@@ -53,12 +53,44 @@ prove() {
 if [ "$#" -eq 0 ]; then
     set -- div_defined mul_guard pow_guard accel_lut lut_parse power_constants
 fi
+jobs=${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+if [ "$jobs" -gt "$#" ]; then
+    jobs=$#
+fi
+
+declare -a proofs=("$@")
+declare -a pids=()
 failed=0
-for proof in "$@"; do
+active=0
+
+# Run independent CBMC proofs concurrently (each writes only its own .goto/.log),
+# then print their summaries deterministically in argument order.
+for i in "${!proofs[@]}"; do
+    proof=${proofs[$i]}
+    (
+        start=$SECONDS
+        if prove "$proof" > "$work/$proof.log" 2>&1; then
+            echo "$((SECONDS - start))" > "$work/$proof.sec"
+            exit 0
+        else
+            echo "$((SECONDS - start))" > "$work/$proof.sec"
+            exit 1
+        fi
+    ) &
+    pids[$i]=$!
+    active=$((active + 1))
+    if [ "$active" -ge "$jobs" ]; then
+        wait "${pids[$((i - jobs + 1))]}" || true
+        active=$((active - 1))
+    fi
+done
+
+for i in "${!proofs[@]}"; do
+    proof=${proofs[$i]}
     echo "== $proof"
-    start=$SECONDS
-    if prove "$proof" > "$work/$proof.log" 2>&1; then
-        echo "holds: $(grep -E '^\*\* [0-9]+ of [0-9]+ failed' "$work/$proof.log" | tail -1), $((SECONDS - start)) s"
+    if wait "${pids[$i]}"; then
+        sec=$(cat "$work/$proof.sec" 2>/dev/null || echo 0)
+        echo "holds: $(grep -E '^\*\* [0-9]+ of [0-9]+ failed' "$work/$proof.log" | tail -1), $sec s"
     else
         failed=1
         tail -40 "$work/$proof.log"

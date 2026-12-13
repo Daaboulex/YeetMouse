@@ -30,6 +30,8 @@ struct yeetcore_mouse {
     __u16 vendor, product;
     bool through_receiver;
     __u16 receiver_vendor, receiver_product;
+    const char *uniq;
+    const char *phys;
     const char *name;
 };
 

@@ -18,6 +18,7 @@ struct device_line {
     bool disabled;
     int profile;
     struct accel_device device;
+    char uniq[YEETMOUSE_UNIQ_LEN];
 };
 
 struct profile_claim {
@@ -39,6 +40,7 @@ struct device_path {
     __u16 vendor, product;
     bool through_receiver;
     __u16 receiver_vendor, receiver_product;
+    char uniq[YEETMOUSE_UNIQ_LEN];
 };
 
 struct table_choice {

@@ -202,6 +202,7 @@ static void trace_device_path(struct input_dev *dev, struct device_path *path) {
     path->vendor = dev->id.vendor;
     path->product = dev->id.product;
     path->through_receiver = false;
+    yeetmouse_copy_uniq(path->uniq, dev->uniq);
     for (parent = dev->dev.parent; parent && parent->bus == &hid_bus_type; parent = parent->parent) {
         struct hid_device *hdev = to_hid_device(parent);
 
@@ -303,12 +304,18 @@ static int mouse_status(struct input_handle *handle, void *data) {
     struct status_walk *walk = data;
     const struct device_path *path = &((const struct mouse_state *) handle->private)->accel.path;
     struct table_choice choice = table_resolve(walk->table, path);
+    char phys_group[YEETMOUSE_PHYS_LEN];
 
+    yeetmouse_copy_phys_group(phys_group, handle->dev->phys);
     seq_printf(walk->m, "mouse %04x:%04x", path->vendor, path->product);
     if (path->through_receiver)
         seq_printf(walk->m, " receiver=%04x:%04x", path->receiver_vendor, path->receiver_product);
     if (choice.line)
         seq_printf(walk->m, " line=%04x:%04x", choice.line->vendor, choice.line->product);
+    if (path->uniq[0])
+        seq_printf(walk->m, " uniq=%s", path->uniq);
+    if (phys_group[0])
+        seq_printf(walk->m, " phys=%s", phys_group);
     if (choice.disabled)
         seq_puts(walk->m, " disabled");
     else if (choice.slot >= 0)

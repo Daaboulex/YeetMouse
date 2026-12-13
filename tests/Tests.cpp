@@ -34,6 +34,7 @@
 #include "gui/FunctionHelper.h"
 #include "gui/Profiles.h"
 #include "gui/RawAccel.h"
+#include "tray/TrayModel.h"
 
 //static CachedFunction functions[AccelMode_Count];
 
@@ -2501,7 +2502,7 @@ bool Tests::TestProfileTable() {
         devices.devices[2].disabled = 1;
         supervisor.Validate(table_set_devices(&state, &devices) == 0);
         auto through = [&](__u16 vendor, __u16 product, bool paired, __u16 receiver_vendor, __u16 receiver_product) {
-            device_path path = {vendor, product, paired, receiver_vendor, receiver_product};
+            device_path path = {vendor, product, paired, receiver_vendor, receiver_product, ""};
             return table_resolve(&state, &path);
         };
         auto resolve = [&](__u16 vendor, __u16 product) { return through(vendor, product, false, 0, 0); };
@@ -2524,6 +2525,28 @@ bool Tests::TestProfileTable() {
                             stray.line == nullptr);
         table_choice unpaired = through(0x046d, 0x407f, false, 0x046d, 0xc539);
         supervisor.Validate(unpaired.profile == &fallback && unpaired.device == &state.default_device && unpaired.line == nullptr);
+
+        // Hardware serial (uniq) matching across wired vs wireless transport IDs and distinct identical mice:
+        yeetmouse_devices_args uniq_devices = {};
+        uniq_devices.count = 2;
+        line(uniq_devices.devices[0], 0x046d, 0x407f, "p1");
+        yeetmouse_copy_uniq(uniq_devices.devices[0].uniq, "59-e8-1a-79");
+        line(uniq_devices.devices[1], 0x046d, 0x407f, "p2");
+        yeetmouse_copy_uniq(uniq_devices.devices[1].uniq, "aa-bb-cc-dd");
+        supervisor.Validate(table_set_devices(&state, &uniq_devices) == 0);
+        device_path wired_same = {0x046d, 0xc08d, false, 0, 0, ""};
+        yeetmouse_copy_uniq(wired_same.uniq, "59-e8-1a-79");
+        device_path second_same = {0x046d, 0x407f, true, 0x046d, 0xc539, ""};
+        yeetmouse_copy_uniq(second_same.uniq, "aa-bb-cc-dd");
+        supervisor.Validate(table_resolve(&state, &wired_same).profile == &profiles[1]);
+        supervisor.Validate(table_resolve(&state, &second_same).profile == &profiles[2]);
+        char bad_uniq[YEETMOUSE_UNIQ_LEN];
+        yeetmouse_copy_uniq(bad_uniq, "00:00:00:00:00:00");
+        supervisor.Validate(bad_uniq[0] == '\0');
+        char phys_out[YEETMOUSE_PHYS_LEN];
+        yeetmouse_copy_phys_group(phys_out, "usb-0000:7c:00.4-2/input2:1");
+        supervisor.Validate(std::string(phys_out) == "usb-0000:7c:00.4-2");
+        supervisor.Validate(table_set_devices(&state, &devices) == 0);
 
         auto set_refused = [&](int error, const std::function<void(yeetmouse_devices_args &)> &spoil) {
             yeetmouse_devices_args spoiled = devices;
@@ -2780,6 +2803,38 @@ bool Tests::TestProfileFiles() {
         supervisor.Validate(Profiles::MiceUsing(live, "") ==
                             std::vector<std::string>{"Logitech G502 HERO Gaming Mouse"});
 
+        std::istringstream dup_status(
+            "version 1\ngeneration 4\ndefault digest=1 pre_scale=1 min_time=0 max_time=1 fixed_time=0\n"
+            "mouse 046d:407f phys=usb-1 uniq=59-e8-1a-79 profile=power name=Logitech G502 System Control\n"
+            "mouse 046d:407f phys=usb-1 uniq=59-e8-1a-79 profile=power name=Logitech G502\n"
+            "mouse 046d:407f phys=usb-2 uniq=11-22-33-44 profile=power name=Logitech G502\n");
+        Profiles::LiveStatus deduped = Profiles::ReadStatus(dup_status);
+        supervisor.Validate(deduped.mice.size() == 2 && deduped.mice[0].name == "Logitech G502" &&
+                            deduped.mice[0].uniq == "59-e8-1a-79" && deduped.mice[1].uniq == "11-22-33-44");
+
+        // TrayModel snapshot states, pause/resume lines, and menu action lookup:
+        std::vector<Profiles::DeviceLine> tray_cfg = {
+            {0x046d, 0x407f, "power", 1, 0, 100, false, "59-e8-1a-79", "Logitech G502", ""}};
+        Tray::Snapshot tray_off = Tray::BuildSnapshot(std::nullopt, "Offline", "no backend", {"power", "jump"}, tray_cfg, false);
+        supervisor.Validate(tray_off.state == Tray::VisualState::Offline &&
+                            tray_off.iconName == "yeetmouse-tray-offline");
+        Tray::Snapshot tray_active = Tray::BuildSnapshot(deduped, "Kernel driver active", "", {"power", "jump"}, tray_cfg, false);
+        supervisor.Validate(tray_active.state == Tray::VisualState::Active &&
+                            tray_active.iconName == "yeetmouse-tray-active" &&
+                            tray_active.summary == "Kernel driver active · 2 mice");
+        const Tray::MenuItem *pause_item = nullptr;
+        for (const Tray::MenuItem &item : tray_active.items)
+            if (item.action == Tray::ActionKind::TogglePause)
+                pause_item = &item;
+        supervisor.Validate(pause_item != nullptr && !pause_item->checked &&
+                            Tray::FindItem(tray_active.items, pause_item->id) == pause_item);
+        std::vector<Profiles::DeviceLine> paused_lines = Tray::BuildPausedLines(deduped, tray_cfg);
+        supervisor.Validate(paused_lines.size() == 2 && paused_lines[0].disabled() && paused_lines[1].disabled() &&
+                            paused_lines[1].uniq == "11-22-33-44");
+        Tray::Snapshot tray_paused = Tray::BuildSnapshot(deduped, "Kernel driver active", "", {"power", "jump"}, tray_cfg, true);
+        supervisor.Validate(tray_paused.state == Tray::VisualState::Paused &&
+                            tray_paused.iconName == "yeetmouse-tray-paused");
+
         Parameters from;
         from.sens = 0.3f;
         from.minTime = 1;
@@ -2848,6 +2903,14 @@ bool Tests::TestProfileFiles() {
         supervisor.Validate(Profiles::ProfileNames(root) == std::vector<std::string>{"jump"});
         supervisor.Validate(Profiles::ForgetDevice(root, 0x046d, 0xc539).size() == 1 &&
                             edit_refused([&] { Profiles::ForgetDevice(root, 0x046d, 0xc539); }, "does not list"));
+        assigned = Profiles::AssignDevice(root, defaults, 0x046d, 0x407f, "jump", {}, "59-e8-1a-79", "Logitech G502");
+        supervisor.Validate(assigned.size() == 2 && assigned[1].uniq == "59-e8-1a-79" &&
+                            assigned[1].name == "Logitech G502");
+        assigned = Profiles::AssignDevice(root, defaults, 0x046d, 0xc08d, "jump", {"preScale=0.5"}, "59-e8-1a-79",
+                                          "Logitech G502");
+        supervisor.Validate(assigned.size() == 2 && assigned[1].product == 0xc08d && assigned[1].preScale == 0.5 &&
+                            assigned[1].name == "Logitech G502");
+        supervisor.Validate(Profiles::ForgetDevice(root, 0x046d, 0x407f, "59-e8-1a-79").size() == 1);
         std::filesystem::remove_all(root);
 
         supervisor.NextTest();
@@ -3666,14 +3729,14 @@ bool Tests::TestPacketPath() {
         table.profiles[0].profile = &fast_curve;
         std::strcpy(table.profiles[0].name, "fast");
         mouse = {};
-        mouse.path = {0x046d, 0xc08b, false, 0, 0};
+        mouse.path = {0x046d, 0xc08b, false, 0, 0, ""};
         auto move = [&](long long now) {
             int x = 10, y = 0;
             accel_mouse_packet(&mouse, &table, now, &x, &y);
             return x;
         };
         supervisor.Validate(move(1000000) == 5);
-        table.devices[0] = {0x046d, 0xc08b, false, 0, table.default_device};
+        table.devices[0] = {0x046d, 0xc08b, false, 0, table.default_device, ""};
         table.device_count = 1;
         supervisor.Validate(move(2000000) == 5);
         table.generation = 2;
@@ -3841,7 +3904,7 @@ bool Tests::TestUserspaceParity() {
                 struct accel_mouse direct = {};
                 struct yeetmouse_stream stream = {};
 
-                direct.path = {0x1234, 0x5678, false, 0, 0};
+                direct.path = {0x1234, 0x5678, false, 0, 0, ""};
                 yeetmouse_stream_init(&stream);
                 stream.mouse.path = direct.path;
 
@@ -3918,7 +3981,7 @@ bool Tests::TestUserspaceParity() {
                 fprintf(stderr, "the parity rig was refused: %s\n", problem);
             result.oracle = new RawAccelOracle(oracle_profile, device_config);
             yeetmouse_stream_init(&result.stream);
-            result.stream.mouse.path = {0x046d, 0xc539, false, 0, 0};
+            result.stream.mouse.path = {0x046d, 0xc539, false, 0, 0, ""};
             return result;
         };
 
@@ -4248,7 +4311,7 @@ bool Tests::TestDaemonIPC() {
 
         supervisor.Validate(digest && live.profiles.count("ipctest") && live.profiles.at("ipctest") == *digest);
 
-        std::vector<Profiles::DeviceLine> lines = {{0x046d, 0xc08b, "ipctest", 1, 0, 100, false, ""}};
+        std::vector<Profiles::DeviceLine> lines = {{0x046d, 0xc08b, "ipctest", 1, 0, 100, false, "", "", ""}};
 
         Profiles::DriverSetDevices(lines);
         live = Profiles::DriverStatus();

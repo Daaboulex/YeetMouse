@@ -326,6 +326,9 @@ static struct yeetmouse_device *adopt(const char *node) {
     device->stream.mouse.path.through_receiver = device->through_receiver;
     device->stream.mouse.path.receiver_vendor = device->receiver_vendor;
     device->stream.mouse.path.receiver_product = device->receiver_product;
+    yeetmouse_copy_uniq(device->uniq, libevdev_get_uniq(device->dev));
+    yeetmouse_copy_phys_group(device->phys, libevdev_get_phys(device->dev));
+    memcpy(device->stream.mouse.path.uniq, device->uniq, YEETMOUSE_UNIQ_LEN);
     device->next = g_devices;
     g_devices = device;
     yeetmouse_log("grabbed %s \"%s\" (%04x:%04x) as %s%s", node, device->name, id.vendor, id.product,
@@ -470,6 +473,8 @@ int yeetmouse_devices_mice(struct yeetcore_mouse *mice, int max) {
         mice[count].through_receiver = device->through_receiver;
         mice[count].receiver_vendor = device->receiver_vendor;
         mice[count].receiver_product = device->receiver_product;
+        mice[count].uniq = device->uniq;
+        mice[count].phys = device->phys;
         mice[count].name = device->name;
     }
     return count;

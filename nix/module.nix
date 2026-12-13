@@ -481,6 +481,8 @@ in
       description = "Enable yeetmouse to add configurable mouse acceleration";
     };
 
+    tray.enable = mkEnableOption "the YeetMouse StatusNotifierItem tray companion in graphical user sessions";
+
     backend = mkOption {
       type = types.enum [
         "userspace"
@@ -796,6 +798,18 @@ in
           ExecStart = "${yeetmouse}/bin/yeetmoused --socket /run/yeetmouse.sock";
           Restart = "on-failure";
           RestartSec = "1s";
+        };
+      };
+      systemd.user.services.yeetmouse-tray = mkIf cfg.tray.enable {
+        description = "YeetMouse system tray companion";
+        wantedBy = [ "graphical-session.target" ];
+        partOf = [ "graphical-session.target" ];
+        after = [ "graphical-session.target" ];
+        environment.YEETMOUSE_BACKEND = cfg.backend;
+        serviceConfig = {
+          ExecStart = "${yeetmouse}/bin/yeetmouse-tray";
+          Restart = "on-failure";
+          RestartSec = "2s";
         };
       };
       systemd.services.yeetmouse = {

@@ -1,31 +1,37 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
   <defs>
-    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#31363b"/>
-      <stop offset="100%" stop-color="#1f2226"/>
+    <linearGradient id="breezeGraphite" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4d535a"/>
+      <stop offset="100%" stop-color="#232629"/>
     </linearGradient>
-    <linearGradient id="mouse" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="breezeShell" x1="0" y1="0" x2="0.4" y2="1">
       <stop offset="0%" stop-color="#fcfcfc"/>
-      <stop offset="100%" stop-color="#c4cbd1"/>
+      <stop offset="100%" stop-color="#bdc3c7"/>
     </linearGradient>
-    <linearGradient id="curve" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0%" stop-color="#1d99f3"/>
-      <stop offset="100%" stop-color="#64d2ff"/>
+    <linearGradient id="ymRoseMain" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#bd365f" stop-opacity="0.28"/>
+      <stop offset="35%" stop-color="#ec4067"/>
+      <stop offset="100%" stop-color="#ff6b8b"/>
+    </linearGradient>
+    <linearGradient id="ymRoseSub" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#bd365f" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ec4067" stop-opacity="0.78"/>
+    </linearGradient>
+    <linearGradient id="ymRoseWheel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff6b8b"/>
+      <stop offset="100%" stop-color="#d63259"/>
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="40" height="40" rx="9" fill="url(#card)"/>
-  <path d="M13 4h22a9 9 0 0 1 9 9v1H4v-1a9 9 0 0 1 9-9z" fill="#eff0f1" fill-opacity="0.08"/>
-  <path d="M4 34v1a9 9 0 0 0 9 9h22a9 9 0 0 0 9-9v-1a9 9 0 0 1-9 9H13a9 9 0 0 1-9-9z" fill="#000000" fill-opacity="0.35"/>
-  <path d="M9 17h30M9 24h30M9 31h30M17 9v30M24 9v30M31 9v30" stroke="#eff0f1" stroke-opacity="0.06" stroke-width="0.75"/>
-  <path d="M10 36c6 0 10.5-1.2 14.5-6.2C28.5 24.8 31.5 14 38.5 13" fill="none" stroke="url(#curve)" stroke-width="2.5" stroke-linecap="round"/>
-  <path d="M10 36c6 0 10.5-1.2 14.5-6.2C28.5 24.8 31.5 14 38.5 13v23z" fill="url(#curve)" fill-opacity="0.14"/>
-  <g transform="translate(-4 -1)">
-    <rect x="17" y="10.5" width="14" height="22" rx="7" fill="#000000" fill-opacity="0.28" transform="translate(0 1.2)"/>
-    <rect x="17" y="10.5" width="14" height="22" rx="7" fill="url(#mouse)"/>
-    <path d="M17.2 18.5h13.6" stroke="#232629" stroke-opacity="0.24" stroke-width="1"/>
-    <path d="M24 10.5v8" stroke="#232629" stroke-opacity="0.28" stroke-width="1"/>
-    <rect x="22.8" y="13" width="2.4" height="4.8" rx="1.2" fill="#3daee9"/>
+  <path d="M9.5 36.2C14.8 35.8 18.8 33.4 23.2 28.4L26.2 29.8C21.2 35.6 16.4 38.4 9.8 38.6C8.8 38.6 8.5 36.3 9.5 36.2Z" fill="url(#ymRoseMain)"/>
+  <path d="M13.5 40.2C17.8 39.8 21.1 38.1 24.4 34.6L26.1 35.8C22.4 39.8 18.5 41.6 13.7 41.7C12.9 41.7 12.7 40.3 13.5 40.2Z" fill="url(#ymRoseSub)"/>
+  <path d="M7.5 32.0C12.0 31.6 15.6 29.6 19.2 25.4L20.8 26.6C16.8 31.3 12.8 33.5 7.8 33.5C7.0 33.5 6.8 32.1 7.5 32.0Z" fill="url(#ymRoseSub)"/>
+  <g transform="translate(29.0, 19.5) rotate(36)">
+    <rect x="-8.5" y="-12.5" width="17" height="26" rx="8.5" fill="#232629" fill-opacity="0.26" transform="translate(1.4, 1.4)"/>
+    <rect x="-8.5" y="-12.5" width="17" height="26" rx="8.5" fill="url(#breezeGraphite)" stroke="#232629" stroke-width="0.9"/>
+    <path d="M-7.6 -4.5a7.6 7.6 0 0 1 15.2 0v6.5h-15.2z" fill="url(#breezeShell)"/>
+    <path d="M-7.6 2h15.2v3a7.6 7.6 0 0 1-15.2 0z" fill="url(#breezeGraphite)"/>
+    <path d="M-7.6 2h15.2M0 -12v14" stroke="#232629" stroke-opacity="0.45" stroke-width="1"/>
+    <rect x="-1.5" y="-9.2" width="3" height="5.8" rx="1.5" fill="url(#ymRoseWheel)"/>
+    <path d="M-7.2 -5.5a7.2 7.2 0 0 1 14.4 0" fill="none" stroke="#fcfcfc" stroke-opacity="0.55" stroke-width="0.8"/>
   </g>
-  <circle cx="38" cy="13.2" r="2.6" fill="#64d2ff"/>
-  <circle cx="38" cy="13.2" r="1.2" fill="#fcfcfc"/>
 </svg>

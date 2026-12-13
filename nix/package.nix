@@ -33,12 +33,14 @@ stdenv.mkDerivation rec {
       glfw3
       libGL
       libevdev
+      systemdLibs
     ];
 
   buildPhase = ''
     runHook preBuild
     make -j$NIX_BUILD_CORES -C $sourceRoot/daemon CC=$CC
     make -j$NIX_BUILD_CORES -C $sourceRoot/tools/yeetmousectl CC=$CC CXX=$CXX
+    make -j$NIX_BUILD_CORES -C $sourceRoot/tray CC=$CC CXX=$CXX
     make -j$NIX_BUILD_CORES -C $sourceRoot/gui CC=$CC CXX=$CXX
     runHook postBuild
   '';
@@ -51,13 +53,20 @@ stdenv.mkDerivation rec {
       runHook preInstall
       install -Dm755 $sourceRoot/daemon/yeetmoused $out/bin/yeetmoused
       install -Dm755 $sourceRoot/tools/yeetmousectl/yeetmousectl $out/bin/yeetmousectl
+      install -Dm755 $sourceRoot/tray/yeetmouse-tray $out/bin/yeetmouse-tray
       install -Dm755 $sourceRoot/gui/YeetMouseGui $out/bin/yeetmouse
       wrapProgram $out/bin/yeetmouse \
+        --prefix PATH : ${lib.makeBinPath PATH}
+      wrapProgram $out/bin/yeetmouse-tray \
         --prefix PATH : ${lib.makeBinPath PATH}
       install -Dm644 $sourceRoot/media/yeetmouse.png \
         $out/share/icons/hicolor/256x256/apps/yeetmouse.png
       install -Dm644 $sourceRoot/media/yeetmouse.svg \
         $out/share/icons/hicolor/scalable/apps/yeetmouse.svg
+      for icon in active claimed paused offline; do
+        install -Dm644 "$sourceRoot/media/yeetmouse-tray-$icon.svg" \
+          "$out/share/icons/hicolor/scalable/status/yeetmouse-tray-$icon.svg"
+      done
       runHook postInstall
     '';
 

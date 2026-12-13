@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
@@ -62,6 +64,10 @@ rollback() {
 		sudo make remove_gui || true
 	fi
 
+	if [[ "${INSTALLED_TRAY:-0}" -eq 1 ]]; then
+		sudo make remove_tray || true
+	fi
+
 	if [[ "${INSTALLED_UNINSTALLER:-0}" -eq 1 ]]; then
 		sudo make remove_uninstaller || true
 	fi
@@ -114,6 +120,7 @@ INSTALLED_USERSPACE=0
 INSTALLED_SERVICE=0
 INSTALLED_UNINSTALLER=0
 INSTALLED_GUI=0
+INSTALLED_TRAY=0
 DKMS_MODULE_INSTALLED=0
 
 if ! getent group yeetmouse >/dev/null 2>&1; then
@@ -147,6 +154,12 @@ sudo make install_uninstaller
 if sudo make install_gui_optional; then
 	if [[ -x /usr/bin/yeetmouse ]]; then
 		INSTALLED_GUI=1
+	fi
+fi
+
+if sudo make install_tray_optional; then
+	if [[ -x /usr/bin/yeetmouse-tray ]]; then
+		INSTALLED_TRAY=1
 	fi
 fi
 

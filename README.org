@@ -159,7 +159,7 @@
    This installs:
    + the DKMS source tree,
    + the kernel module through DKMS,
-   + =yeetmousectl= and =yeetmoused= (the userspace backend; enable
+   + =yeetmousectl=, =yeetmouse-tray= (system tray indicator & quick switcher) and =yeetmoused= (the userspace backend; enable
      =yeetmoused.service= to run it instead of the module),
    + a default config, copied to =/etc/yeetmouse/default.conf= if that file does not exist,
    + the =/etc/yeetmouse= and =/etc/yeetmouse/profiles= directories, writable by the =yeetmouse= group,
@@ -236,8 +236,8 @@
    =profile remove= is refused while a mouse or a running game uses the profile.
 
 ** Devices
-   =/etc/yeetmouse/devices.conf= holds one line per mouse, named by its vendor and product id.
-   A listed mouse gets its settings as soon as it is plugged in. Other mice use =/etc/yeetmouse/default.conf=.
+   =/etc/yeetmouse/devices.conf= holds one line per mouse, keyed by its vendor and product id (and optional hardware serial =uniq== and display =name==).
+   A listed mouse gets its settings as soon as it is plugged in — matching across wired USB and wireless receiver PIDs when =uniq== matches. Other mice use =/etc/yeetmouse/default.conf=.
    #+begin_example
    046d:c539 power preScale=1 minTime=0 maxTime=100 fixedTime=0
    #+end_example
@@ -491,7 +491,7 @@ If you have any issues / questions regarding this project, feel free to ask them
    In the kernel each packet arrives on its own, so the tables time one packet at a time.
    Each time is the median of 30 rounds of 4 million packets at 1000 Hz, in ns. The difference is the median of the paired rounds, with its 95% interval.
 
-   Ryzen 9 9950X3D, clang 21 with the kernel's ThinLTO flags, at 6b34f18:
+   =x86_64=, clang 21 with the kernel's ThinLTO flags, at 6b34f18:
    | Curve       | 78dcd0d | This version | Difference              | With exact math |
    |-------------+---------+--------------+-------------------------+-----------------|
    | No curve    |    26.8 |         16.1 | -10.73 [-10.76, -10.69] |            16.1 |
@@ -503,7 +503,7 @@ If you have any issues / questions regarding this project, feel free to ask them
    | Natural     |    46.2 |         48.0 | +1.83 [+1.78, +1.87]    |            52.8 |
    | Jump        |    30.5 |         31.4 | +0.97 [+0.94, +0.99]    |            36.5 |
 
-   Apple M1 Max, gcc 16 with the kernel's flags, at 6b34f18. The original divides with x86 assembly, so here it runs with its own software division:
+   =aarch64=, gcc 16 with the kernel's flags, at 6b34f18. The original divides with x86 assembly, so here it runs with its own software division:
    | Curve       | 78dcd0d | This version | Difference              | With exact math |
    |-------------+---------+--------------+-------------------------+-----------------|
    | No curve    |    44.3 |         26.8 | -17.51 [-17.54, -17.48] |            26.8 |
@@ -517,10 +517,10 @@ If you have any issues / questions regarding this project, feel free to ask them
 
    Without a curve this version skips the speed calculation, so it is faster there.
    With a curve it does more per packet: it looks up the profile of each mouse, applies Min Time and Max Time, checks each division so it cannot fault, and checks which Raw Accel features are on.
-   For Linear on the Ryzen that is 293 instructions per packet against 203, counted with Callgrind.
-   Back to back, where the processor overlaps packets, the difference is +2.1 to +4.9 ns on the Ryzen and -2.4 to +1.4 ns on the M1. =run.sh= prints those tables and the 8000 Hz ones as well.
+   For Linear on =x86_64= that is 293 instructions per packet against 203, counted with Callgrind.
+   Back to back, where the processor overlaps packets, the difference is +2.1 to +4.9 ns on =x86_64= and -2.4 to +1.4 ns on =aarch64=. =run.sh= prints those tables and the 8000 Hz ones as well.
 
-   Exact math (=exactMath=1=, which the Raw Accel import sets) makes the pointer speed and the Power and Classic curves use the precise square root and power. It costs 4.7 to 9.1 ns more per packet on the Ryzen and 10.4 to 18.2 ns on the M1.
+   Exact math (=exactMath=1=, which the Raw Accel import sets) makes the pointer speed and the Power and Classic curves use the precise square root and power. It costs 4.7 to 9.1 ns more per packet on =x86_64= and 10.4 to 18.2 ns on =aarch64=.
 
 ** Output against the original
    =run.sh= also gives both drivers 4000 generated settings, covering every curve type, cap, offset, rotation, angle snapping and lookup table, and compares every output packet. At 1000 Hz:
