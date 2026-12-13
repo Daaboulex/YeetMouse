@@ -548,8 +548,12 @@ namespace Profiles {
             if (followed)
                 throw Refused("cannot follow " + requested.string() + ": " + followed.message(), followed.value());
         }
-        std::string temporary = path.string() + ".XXXXXX";
-        int fd = mkstemp(temporary.data());
+        /* A unique name without a template: writers serialize on the setup
+         * lock, and the counter separates any two files in one process. */
+        static unsigned counter = 0;
+        std::string temporary = path.string() + ".tmp-" + std::to_string(static_cast<long>(::getpid())) + "-" +
+                                std::to_string(counter++);
+        int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0664);
         if (fd < 0) {
             int error = errno;
             throw Refused("cannot write next to " + path.string() + ": " + std::strerror(error), error);

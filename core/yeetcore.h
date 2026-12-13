@@ -41,8 +41,6 @@ void yeetcore_free(struct yeetcore *core);
  * valid until the next mutation plus the retained generations. */
 const struct profile_table *yeetcore_table(struct yeetcore *core);
 
-__u64 yeetcore_generation(struct yeetcore *core);
-
 /* Mirrors YEETMOUSE_IOCTL_LOAD_PROFILE: install `args` as profile `args->name`,
  * replacing any profile of the same name. */
 int yeetcore_load(struct yeetcore *core, const struct yeetmouse_profile_args *args, const char **problem);

@@ -43,7 +43,7 @@ case "$arch" in
         ;;
 esac
 
-build=$(mktemp -d "$bench/build.XXXXXX")
+build=$(mktemp -d -p "$bench")
 trap 'rm -rf "$build"' EXIT
 mkdir -p "$build/upstream" "$build/base" "$build/bin" "$build/sweep"
 git -C "$root" archive "$upstream_rev" driver shared_definitions.h tests/config.h | tar -x -C "$build/upstream"
@@ -75,18 +75,19 @@ driver base -I "$build/base" -c "$build/base/driver/accel_modes.c" -o "$build/ba
 driver base -I "$build/base" -c "$build/base/driver/profile_table.c" -o "$build/base-table.o"
 driver base -I "$build/base" -I "$bench" -c "$bench/fork.c" -o "$build/base-entry.o"
 "$cc" -O2 -I "$bench" -I "$root" -c "$bench/main.c" -o "$build/main.o"
-"$cc" "${link_flags[@]}" "$build/main.o" "$build/upstream-modes.o" "$build/upstream-entry.o" -o "$build/bin/upstream" -lm
-"$cc" "${link_flags[@]}" "$build/main.o" "$build/fork-modes.o" "$build/fork-table.o" "$build/fork-entry.o" \
-    -o "$build/bin/fork" -lm
-"$cc" "${link_flags[@]}" "$build/main.o" "$build/base-modes.o" "$build/base-table.o" "$build/base-entry.o" \
-    -o "$build/bin/base" -lm
+"$cc" -O2 -I "$bench" -I "$root" -c "$bench/pattern.c" -o "$build/pattern.o"
+"$cc" -O2 -I "$bench" -I "$root" -c "$bench/bench_named.c" -o "$build/bench_named.o"
+"$cc" "${link_flags[@]}" "$build/main.o" "$build/pattern.o" "$build/bench_named.o" \
+    "$build/upstream-modes.o" "$build/upstream-entry.o" -o "$build/bin/upstream" -lm
+"$cc" "${link_flags[@]}" "$build/main.o" "$build/pattern.o" "$build/bench_named.o" \
+    "$build/fork-modes.o" "$build/fork-table.o" "$build/fork-entry.o" -o "$build/bin/fork" -lm
+"$cc" "${link_flags[@]}" "$build/main.o" "$build/pattern.o" "$build/bench_named.o" \
+    "$build/base-modes.o" "$build/base-table.o" "$build/base-entry.o" -o "$build/bin/base" -lm
 # The userspace pipeline runs the daemon's own packet processor over the same
 # engine objects, so its numbers are directly comparable with the fork timing.
 driver pipeline -I "$root" -c "$root/daemon/packet.c" -o "$build/packet.o"
 driver pipeline -I "$root" -c "$root/core/yeetcore.c" -o "$build/yeetcore.o"
 driver pipeline -I "$root" -c "$root/core/params.c" -o "$build/params.o"
-"$cc" -O2 -I "$bench" -I "$root" -c "$bench/pattern.c" -o "$build/pattern.o"
-"$cc" -O2 -I "$bench" -I "$root" -c "$bench/bench_named.c" -o "$build/bench_named.o"
 "$cc" -O2 -I "$bench" -I "$root" -c "$bench/pipeline.c" -o "$build/pipeline-main.o"
 "$cc" "${link_flags[@]}" "$build/pipeline-main.o" "$build/pattern.o" "$build/bench_named.o" \
     "$build/fork-entry.o" "$build/packet.o" "$build/yeetcore.o" "$build/params.o" \

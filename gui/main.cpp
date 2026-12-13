@@ -20,14 +20,6 @@
 
 //#define USE_INPUT_DRAG
 
-/* TODO
- * + Config export/import (from and to clipboard) in a human readable format or config.h
- * + Anisotropy
- * + Angle snapping
- * + Fully customizable curves (from polynomials)
- * - Clean up the parameter formatting to allow for different precisions
- */
-
 AccelMode selected_mode = AccelMode_Linear;
 
 const char *AccelModes[] = {

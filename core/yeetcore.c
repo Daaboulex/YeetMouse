@@ -115,10 +115,6 @@ const struct profile_table *yeetcore_table(struct yeetcore *core) {
     return atomic_load(&core->table);
 }
 
-__u64 yeetcore_generation(struct yeetcore *core) {
-    return atomic_load(&core->table)->generation;
-}
-
 const char *yeetcore_default_problem(struct yeetcore *core) {
     return core->default_problem[0] ? core->default_problem : NULL;
 }
