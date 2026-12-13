@@ -13,9 +13,12 @@ core=${CORE:-2}
 read -r -a rates <<< "${RATES:-1000 8000}"
 arch=$(uname -m)
 
+# The flag sets below are pinned to one compiler family each (clang for x86_64,
+# gcc for aarch64), so an inherited CC pointing at the other family would be
+# rejected by the flags. Use BENCH_CC to override; CC alone is not honoured.
 case "$arch" in
     x86_64)
-        cc=${CC:-clang}
+        cc=${BENCH_CC:-clang}
         driver_flags=(-O3 -march=znver4 -std=gnu11 -funsigned-char -fno-strict-aliasing -fno-strict-overflow
             -fno-common -fno-delete-null-pointer-checks -mno-sse -mno-mmx -mno-sse2 -mno-avx -mno-80387
             -mno-fp-ret-in-387 -mno-red-zone -fno-jump-tables -falign-loops=1 -falign-functions=16
@@ -24,7 +27,7 @@ case "$arch" in
         link_flags=(-flto=thin -fuse-ld=lld)
         ;;
     aarch64)
-        cc=${CC:-gcc}
+        cc=${BENCH_CC:-gcc}
         driver_flags=(-O2 -std=gnu11 -funsigned-char -fno-strict-aliasing -fno-strict-overflow -fno-common
             -fno-delete-null-pointer-checks -fno-omit-frame-pointer -fno-optimize-sibling-calls -fconserve-stack
             -fstack-protector-strong -ftrivial-auto-var-init=zero -mbranch-protection=pac-ret -mgeneral-regs-only
