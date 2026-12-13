@@ -35,5 +35,36 @@
           yeetmouse = pkgs.callPackage ./package.nix (packageInputs pkgs);
         }
       );
+      devShells = eachSystem (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.mkShell {
+            packages = with pkgs; [
+              cmake
+              pkg-config
+              gcc
+              clang
+              lld
+              glfw
+              libevdev
+              libGL
+              libxkbcommon
+              wayland
+              zenity
+              python3
+              udev
+            ];
+            shellHook = ''
+              export DEVSHELL_STATE="$PWD/.devshell"
+              mkdir -p "$DEVSHELL_STATE/tmp" "$DEVSHELL_STATE/cache"
+              export TMPDIR="$DEVSHELL_STATE/tmp"
+              export XDG_CACHE_HOME="$DEVSHELL_STATE/cache"
+            '';
+          };
+        }
+      );
     };
 }
