@@ -449,7 +449,7 @@ namespace ProfilesGui {
         }
 
         void SaveToOtherItems(const Parameters &edited, const Load &load, bool can_save,
-                              const std::string &save_block) {
+                              const std::string &save_block, bool inline_existing = false) {
             ImGui::BeginDisabled(!can_save);
             if (ImGui::MenuItem("Save as new profile...")) {
                 profile_name[0] = '\0';
@@ -464,8 +464,7 @@ namespace ProfilesGui {
             bool has_other_targets =
                 !EditingDefault() || std::any_of(view.names.begin(), view.names.end(),
                                                  [&](const std::string &n) { return n != editing_profile; });
-            ImGui::BeginDisabled(!can_save || !has_other_targets);
-            if (ImGui::BeginMenu("Save into existing")) {
+            auto overwrite_items = [&]() {
                 if (!EditingDefault()) {
                     if (ImGui::MenuItem("Default"))
                         SaveIntoTarget(edited, "", load);
@@ -478,6 +477,21 @@ namespace ProfilesGui {
                         SaveIntoTarget(edited, name, load);
                     HoverHint("Overwrite \"%s\" with the current editor settings", name.c_str());
                 }
+            };
+            if (inline_existing) {
+                ImGui::SeparatorText("Overwrite existing");
+                if (!has_other_targets) {
+                    ImGui::TextDisabled("No other profile exists yet");
+                } else {
+                    ImGui::BeginDisabled(!can_save);
+                    overwrite_items();
+                    ImGui::EndDisabled();
+                }
+                return;
+            }
+            ImGui::BeginDisabled(!can_save || !has_other_targets);
+            if (ImGui::BeginMenu("Save into existing")) {
+                overwrite_items();
                 ImGui::EndMenu();
             }
             ImGui::EndDisabled();
@@ -775,10 +789,16 @@ namespace ProfilesGui {
         ImVec2 min = ImGui::GetItemRectMin();
         ImVec2 vp = ImGui::GetMainViewport()->WorkPos;
         ImVec2 vs = ImGui::GetMainViewport()->WorkSize;
-        float x = std::clamp(min.x, vp.x + 8.0f, vp.x + vs.x - 220.0f);
+        ImVec2 pad = ImGui::GetStyle().WindowPadding;
+        float wrap_w = std::min(ImGui::GetFontSize() * 26.0f, std::max(140.0f, vs.x - pad.x * 2.0f - 16.0f));
+        ImVec2 tsz = ImGui::CalcTextSize(buf, nullptr, false, wrap_w);
+        float box_w = tsz.x + pad.x * 2.0f;
+        float x = std::clamp(min.x, vp.x + 8.0f, std::max(vp.x + 8.0f, vp.x + vs.x - box_w - 8.0f));
         ImGui::SetNextWindowPos(ImVec2(x, min.y - 6.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         if (ImGui::BeginTooltip()) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
             ImGui::TextUnformatted(buf);
+            ImGui::PopTextWrapPos();
             ImGui::EndTooltip();
         }
     }
@@ -787,10 +807,17 @@ namespace ProfilesGui {
         ImGui::OpenPopup("SaveMenu");
     }
 
-    void SaveMenu(const Parameters &edited, const Load &load) {
-        if (!ImGui::BeginPopup("SaveMenu"))
+    void SaveMenu(const Parameters &edited, const Load &load, float anchor_left_x, float anchor_right_x,
+                  float anchor_top_y) {
+        float split_w = std::max(160.0f, anchor_right_x - anchor_left_x);
+        ImGui::SetNextWindowPos(ImVec2(anchor_right_x, anchor_top_y - 4.0f), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(split_w, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+        bool open = ImGui::BeginPopup("SaveMenu");
+        ImGui::PopStyleVar();
+        if (!open)
             return;
-        SaveToOtherItems(edited, load, true, "");
+        SaveToOtherItems(edited, load, true, "", true);
         ImGui::EndPopup();
     }
 

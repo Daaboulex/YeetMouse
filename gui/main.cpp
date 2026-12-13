@@ -1336,6 +1336,8 @@ static int OnGui() {
         const float split_gap = 2.0f;
         const float drop_w = std::clamp(ImGui::GetContentRegionAvail().y, 34.0f, 44.0f);
         const float save_w = std::max(40.0f, ImGui::GetContentRegionAvail().x - drop_w - split_gap);
+        const float save_left_x = ImGui::GetCursorScreenPos().x;
+        const float save_top_y = ImGui::GetCursorScreenPos().y;
         if (colored(can_save, can_save ? 0.78f : 0.0f, can_save ? 0.78f : 0.30f, 0.3f, "Save", {save_w, -1}))
             ProfilesGui::SaveEdited(edited);
         explain(can_save ? (!offline_problem.empty() ? "Save to disk (backend offline)"
@@ -1347,6 +1349,7 @@ static int OnGui() {
         bool open_save_more =
             colored(curve_valid, can_save ? 0.78f : 0.0f, can_save ? 0.68f : (curve_valid ? 0.36f : 0.30f), 0.3f,
                     "##SaveMore", {drop_w, -1});
+        const float save_right_x = ImGui::GetItemRectMax().x;
         {
             ImVec2 b_min = ImGui::GetItemRectMin();
             ImVec2 b_max = ImGui::GetItemRectMax();
@@ -1362,10 +1365,11 @@ static int OnGui() {
         }
         if (open_save_more)
             ProfilesGui::OpenSaveMenu();
-        explain("Save as a new profile or overwrite another profile", edit_problem);
-        ProfilesGui::SaveMenu(edited, LoadIntoEditor);
+        if (!ImGui::IsPopupOpen("SaveMenu"))
+            explain("Save as a new profile or overwrite another profile", edit_problem);
 
         ImGui::SetWindowFontScale(1.f);
+        ProfilesGui::SaveMenu(edited, LoadIntoEditor, save_left_x, save_right_x, save_top_y);
     } else
         ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);

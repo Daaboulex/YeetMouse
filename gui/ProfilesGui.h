@@ -34,7 +34,8 @@ namespace ProfilesGui {
 
     void SaveEdited(const Parameters &edited);
 
-    void SaveMenu(const Parameters &edited, const Load &load);
+    void SaveMenu(const Parameters &edited, const Load &load, float anchor_left_x, float anchor_right_x,
+                  float anchor_top_y);
 
     void OpenSaveMenu();
 
