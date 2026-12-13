@@ -776,33 +776,6 @@ namespace ProfilesGui {
         va_end(args);
     }
 
-    void TooltipAbove(const char *fmt, ...) {
-        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
-            return;
-        char buf[512];
-        va_list args;
-        va_start(args, fmt);
-        std::vsnprintf(buf, sizeof(buf), fmt, args);
-        va_end(args);
-        if (buf[0] == '\0')
-            return;
-        ImVec2 min = ImGui::GetItemRectMin();
-        ImVec2 vp = ImGui::GetMainViewport()->WorkPos;
-        ImVec2 vs = ImGui::GetMainViewport()->WorkSize;
-        ImVec2 pad = ImGui::GetStyle().WindowPadding;
-        float wrap_w = std::min(ImGui::GetFontSize() * 26.0f, std::max(140.0f, vs.x - pad.x * 2.0f - 16.0f));
-        ImVec2 tsz = ImGui::CalcTextSize(buf, nullptr, false, wrap_w);
-        float box_w = tsz.x + pad.x * 2.0f;
-        float x = std::clamp(min.x, vp.x + 8.0f, std::max(vp.x + 8.0f, vp.x + vs.x - box_w - 8.0f));
-        ImGui::SetNextWindowPos(ImVec2(x, min.y - 6.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
-        if (ImGui::BeginTooltip()) {
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
-            ImGui::TextUnformatted(buf);
-            ImGui::PopTextWrapPos();
-            ImGui::EndTooltip();
-        }
-    }
-
     void OpenSaveMenu() {
         ImGui::OpenPopup("SaveMenu");
     }

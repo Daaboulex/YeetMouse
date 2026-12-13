@@ -1296,7 +1296,7 @@ static int OnGui() {
 
         ImGui::SetWindowFontScale(1.2f);
         auto explain = [&](const char *done, const std::string &blocker) {
-            ProfilesGui::TooltipAbove("%s", !blocker.empty() ? blocker.c_str() : done);
+            ProfilesGui::HoverHint("%s", !blocker.empty() ? blocker.c_str() : done);
         };
         float third = avail.x / 3 - (ImGui::GetStyle().ItemSpacing.x * 2);
         auto colored = [](bool active, float saturation, float value, float hue, const char *label, ImVec2 size) {
@@ -1315,10 +1315,10 @@ static int OnGui() {
         bool can_reset = !ProfilesGui::Saved();
         if (colored(can_reset, can_reset ? 0.78f : 0.0f, can_reset ? 0.78f : 0.30f, 0.975f, "Reset", {third, -1}))
             ProfilesGui::ResetEdited(LoadIntoEditor);
-        ProfilesGui::TooltipAbove("%s", can_reset ? (!offline_problem.empty()
-                                                         ? "Discard edits and reload saved file (backend offline)"
-                                                         : "Discard edits and reload saved file")
-                                                  : "Matches saved file");
+        ProfilesGui::HoverHint("%s", can_reset ? (!offline_problem.empty()
+                                                      ? "Discard edits and reload saved file (backend offline)"
+                                                      : "Discard edits and reload saved file")
+                                               : "Matches saved file");
 
         ImGui::SameLine();
 
