@@ -7,6 +7,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 
 #include <ImGui/imgui.h>
 
@@ -483,7 +484,7 @@ namespace ProfilesGui {
         void TouchpadMenu(const Profiles::ConnectedMouse &mouse, const std::string &id) {
             static std::map<std::string, std::pair<bool, std::optional<double>>> known;
             bool open = ImGui::BeginMenu((mouse.name + " (" + id + "): touchpad").c_str());
-            ImGui::SetItemTooltip("Give this touchpad a profile's curve through KWin");
+            ImGui::SetItemTooltip("Apply a curve to this touchpad via KWin");
             if (!open)
                 return;
             if (ImGui::IsWindowAppearing() || !known.count(mouse.event))
@@ -491,12 +492,12 @@ namespace ProfilesGui {
                                       Profiles::TouchpadResolution(mouse.vendor, mouse.product)};
             const auto &[kwin, resolution] = known[mouse.event];
             if (!kwin) {
-                ImGui::TextDisabled("KWin cannot take touchpad curves yet");
-                ImGui::SetItemTooltip("Needs KWin 6.9, or merge request 6937");
+                ImGui::TextDisabled("Touchpad curves unsupported by KWin");
+                ImGui::SetItemTooltip("Requires KWin 6.9 or custom acceleration patch (MR 6937)");
             } else {
                 if (!resolution) {
-                    ImGui::TextDisabled("Resolution not recorded yet");
-                    ImGui::SetItemTooltip("Recorded at boot");
+                    ImGui::TextDisabled("Touchpad resolution unavailable");
+                    ImGui::SetItemTooltip("Recorded by yeetmouse.service at boot");
                 } else {
                     for (const auto &[name, params] : view.files) {
                         if (ImGui::MenuItem((name + " curve").c_str())) {
@@ -507,7 +508,7 @@ namespace ProfilesGui {
                                 Message(refused.what());
                             }
                         }
-                        ImGui::SetItemTooltip("Give the touchpad this profile's curve through KWin");
+                        ImGui::SetItemTooltip("Apply this profile's curve to the touchpad via KWin");
                     }
                 }
                 ImGui::Separator();
@@ -519,8 +520,8 @@ namespace ProfilesGui {
                             Message(refused.what());
                         }
                     }
-                    ImGui::SetItemTooltip(adaptive ? "Back to KWin's own acceleration"
-                                                   : "Back to KWin with no acceleration");
+                    ImGui::SetItemTooltip(adaptive ? "Restore KWin adaptive acceleration"
+                                                   : "Restore KWin flat (unaccelerated) profile");
                 }
             }
             ImGui::EndMenu();
@@ -533,20 +534,20 @@ namespace ProfilesGui {
             const char *prefix, *tip;
         };
         static const Tip tips[] = {
-            {AccelMode_Motivity, "Acceleration", "Sensitivity the curve rises to"},
-            {AccelMode_Jump, "Acceleration", "Sensitivity after the jump"},
-            {AccelMode_Natural, "Midpoint", "Speed where the rise starts"},
-            {AccelMode_Count, "Acceleration", "How fast sensitivity grows with speed"},
-            {AccelMode_Count, "Exponent", "How steep the curve is"},
-            {AccelMode_Count, "Output Offset", "Sensitivity added at the start"},
-            {AccelMode_Count, "Output Limit", "Sensitivity the curve levels off at"},
-            {AccelMode_Count, "Midpoint", "Speed the curve is centred on"},
-            {AccelMode_Count, "Motivity", "Highest sensitivity; the lowest is its inverse"},
-            {AccelMode_Count, "SyncSpeed", "Speed where sensitivity is 1"},
-            {AccelMode_Count, "Gamma", "How sharp the rise is"},
-            {AccelMode_Count, "Smoothness", "How wide the transition is"},
-            {AccelMode_Count, "Decay Rate", "How fast it approaches the limit"},
-            {AccelMode_Count, "Limit", "Highest sensitivity"},
+            {AccelMode_Motivity, "Acceleration", "Peak sensitivity multiplier"},
+            {AccelMode_Jump, "Acceleration", "Sensitivity above midpoint"},
+            {AccelMode_Natural, "Midpoint", "Speed where rise begins"},
+            {AccelMode_Count, "Acceleration", "Curve slope against speed"},
+            {AccelMode_Count, "Exponent", "Curve steepness"},
+            {AccelMode_Count, "Output Offset", "Baseline sensitivity offset"},
+            {AccelMode_Count, "Output Limit", "Upper sensitivity limit"},
+            {AccelMode_Count, "Midpoint", "Center speed of transition"},
+            {AccelMode_Count, "Motivity", "Upper sensitivity ratio; inverse is the floor"},
+            {AccelMode_Count, "SyncSpeed", "Speed where sensitivity equals 1"},
+            {AccelMode_Count, "Gamma", "Transition sharpness"},
+            {AccelMode_Count, "Smoothness", "Transition width"},
+            {AccelMode_Count, "Decay Rate", "How quickly the curve levels off"},
+            {AccelMode_Count, "Limit", "Maximum sensitivity multiplier"},
         };
         for (const Tip &t : tips)
             if ((t.mode == AccelMode_Count || t.mode == mode) && std::string(label).rfind(t.prefix, 0) == 0)
@@ -692,26 +693,25 @@ namespace ProfilesGui {
         } else {
             const Profiles::Backend::Info backend = Profiles::Backend::Describe();
             item(Good, backend.status_label, backend.status_tip);
-            std::string active_label = "Editing: " + (EditingDefault() ? std::string("Default") : editing_profile);
-            item(Muted, active_label,
-                 "Currently open in the editor; assign mice under Devices or 'Use on connected mice'");
+            std::string active_label = "Editing: " + TargetLabel(editing_profile);
+            item(Muted, active_label, "Profile open in the editor");
             if (!view.status->claims.empty())
-                item(Notice, "Game running: " + view.status->claims.back(),
-                     "Its profile drives every mouse until the game exits");
+                item(Notice, "Override: " + view.status->claims.back(),
+                     "Forces this profile while the process runs");
             if (view.status->defaultRefused)
-                item(Warning, "Default not applied",
-                     *view.status->defaultRefused + "; the previous default is still in use");
+                item(Warning, "Default rejected",
+                     *view.status->defaultRefused + "; keeping previous default");
         }
         if (!edit_problem.empty())
-            item(Warning, edit_problem, "Apply and Save stay off until this is fixed");
+            item(Warning, edit_problem, "Fix this before applying or saving");
         ImGui::NewLine();
     }
 
     void ViewMenu() {
         if (!ImGui::BeginMenu("View"))
             return;
-        ImGui::Checkbox("Raw Accel features", &show_raw_accel);
-        ImGui::SetItemTooltip("Show the settings YeetMouse adds for Raw Accel");
+        ImGui::Checkbox("Raw Accel options", &show_raw_accel);
+        ImGui::SetItemTooltip("Show extra Raw Accel timing, smoothing, and cap options");
         ImGui::EndMenu();
     }
 
@@ -728,13 +728,13 @@ namespace ProfilesGui {
                         open_import = true;
                     }
                 } catch (const RawAccel::Refused &refused) {
-                    Message(std::string("Not imported: ") + refused.what());
+                    Message(std::string("Import failed: ") + refused.what());
                 }
             }
         }
-        ImGui::SetItemTooltip("Load one Raw Accel profile into the editor");
+        ImGui::SetItemTooltip("Load a single Raw Accel profile into the editor");
 
-        if (ImGui::MenuItem("Raw Accel profiles and mice...")) {
+        if (ImGui::MenuItem("Raw Accel profiles & devices...")) {
             if (auto path = ConfigHelper::ChooseFile("Select a Raw Accel settings.json", false)) {
                 try {
                     Profiles::SetupLock lock(Profiles::Root);
@@ -745,19 +745,19 @@ namespace ProfilesGui {
                     try {
                         Profiles::DriverLoadMerged(Profiles::Root, setup);
                     } catch (const Profiles::Refused &refused) {
-                        loaded = std::string("\nNot all of it reached the driver: ") + refused.what();
+                        loaded = std::string("\nLoaded on disk; backend error: ") + refused.what();
                     }
-                    Message("Added " + std::to_string(setup.profiles.size()) + " profiles and " +
+                    Message("Imported " + std::to_string(setup.profiles.size()) + " profiles and " +
                             std::to_string(setup.devices.size()) + " devices." + loaded);
                 } catch (const RawAccel::Refused &refused) {
-                    Message(std::string("Not added: ") + refused.what());
+                    Message(std::string("Import failed: ") + refused.what());
                 } catch (const Profiles::Refused &refused) {
-                    Message(std::string("Not added: ") + refused.what());
+                    Message(std::string("Import failed: ") + refused.what());
                 }
                 Refresh(true);
             }
         }
-        ImGui::SetItemTooltip("Add all Raw Accel profiles and mice to YeetMouse");
+        ImGui::SetItemTooltip("Import all profiles and devices from settings.json into /etc/yeetmouse");
     }
 
     void RawAccelExports(const Parameters &current) {
@@ -767,12 +767,12 @@ namespace ProfilesGui {
                     EditingDefault() ? current : WithDeviceSettings(current, DeviceSettingsFor(editing_profile));
                 SaveText("Save Raw Accel settings.json", RawAccel::Write(RawAccel::FromParameters(exported)));
             } catch (const RawAccel::Refused &refused) {
-                Message(std::string("Not exported: ") + refused.what());
+                Message(std::string("Export failed: ") + refused.what());
             }
         }
-        ImGui::SetItemTooltip("Save the editor's curve as a Raw Accel settings.json");
+        ImGui::SetItemTooltip("Export the active curve as Raw Accel settings.json");
 
-        if (ImGui::MenuItem("Raw Accel profiles and mice...")) {
+        if (ImGui::MenuItem("Raw Accel profiles & devices...")) {
             try {
                 std::vector<std::string> skipped;
                 std::string json = RawAccel::Write(Profiles::ToRawAccel(Profiles::ReadSetup("/etc"), skipped));
@@ -781,13 +781,13 @@ namespace ProfilesGui {
                     std::string list;
                     for (const std::string &device : skipped)
                         list += "\n" + device;
-                    Message("Exported without these devices:" + list);
+                    Message("Skipped unsupported devices:" + list);
                 }
             } catch (const Profiles::Refused &refused) {
-                Message(std::string("Not exported: ") + refused.what());
+                Message(std::string("Export failed: ") + refused.what());
             }
         }
-        ImGui::SetItemTooltip("Save all profiles and mice as one Raw Accel file");
+        ImGui::SetItemTooltip("Export all saved profiles and device rules to settings.json");
     }
 
     void DevicesMenu() {
@@ -816,7 +816,7 @@ namespace ProfilesGui {
         for (const Profiles::LiveMouse &mouse : view.status->mice) {
             std::string id = Profiles::DeviceId(mouse.vendor, mouse.product);
             bool open = ImGui::BeginMenu((mouse.name + " (" + id + ")").c_str());
-            ImGui::SetItemTooltip("Choose this mouse's profile, line and DPI");
+            ImGui::SetItemTooltip("Set profile and DPI for this mouse");
             if (!open)
                 continue;
             const Profiles::DeviceLine *own = FileLine(mouse.vendor, mouse.product);
@@ -829,36 +829,36 @@ namespace ProfilesGui {
                        : std::string("Default");
             if (ImGui::MenuItem(fallback.c_str(), nullptr, current.empty()) && own)
                 action = PendingDeviceAction{DeviceActionKind::Forget, mouse.vendor, mouse.product, {}, {}};
-            ImGui::SetItemTooltip(shared ? "Share the receiver's settings with its other mice"
-                                         : "Use the default settings");
+            ImGui::SetItemTooltip(shared ? "Inherit the receiver's profile and DPI"
+                                         : "Use Default config");
             for (const auto &[name, params] : view.files) {
                 if (ImGui::MenuItem(name.c_str(), nullptr, current == name))
                     action = PendingDeviceAction{
                         DeviceActionKind::Assign, mouse.vendor, mouse.product, name,
                         own && !own->disabled() ? LineSettings(*own) : std::vector<std::string>{}};
-                ImGui::SetItemTooltip("Use this profile");
+                ImGui::SetItemTooltip("Assign %s to this mouse", name.c_str());
             }
             if (ImGui::MenuItem("Disabled", nullptr, current == Profiles::Disabled))
                 action = PendingDeviceAction{
                     DeviceActionKind::Assign, mouse.vendor, mouse.product, Profiles::Disabled, {}};
-            ImGui::SetItemTooltip("Driver leaves this mouse alone");
+            ImGui::SetItemTooltip("Pass raw input through without acceleration");
             ImGui::Separator();
             if (!own && shared && !shared->disabled()) {
-                if (ImGui::MenuItem("Give this mouse its own line"))
+                if (ImGui::MenuItem("Split from receiver"))
                     action = PendingDeviceAction{
                         DeviceActionKind::Assign, mouse.vendor, mouse.product, shared->profile, LineSettings(*shared)};
-                ImGui::SetItemTooltip("Stop sharing the receiver's settings");
+                ImGui::SetItemTooltip("Give this mouse its own devices.conf entry");
             }
             const Profiles::DeviceLine *timed = own ? own : shared;
             ImGui::BeginDisabled(!timed || timed->disabled());
-            if (ImGui::MenuItem(show_raw_accel ? "DPI and timing..." : "DPI...")) {
+            if (ImGui::MenuItem(show_raw_accel ? "DPI & timing..." : "DPI...")) {
                 device_settings = *timed;
                 device_settings_title = own ? id : "Receiver " + Profiles::DeviceId(timed->vendor, timed->product) +
-                                                       ", shared by its mice";
+                                                       " (shared)";
                 open_device_settings = true;
             }
             ImGui::EndDisabled();
-            ImGui::SetItemTooltip(show_raw_accel ? "Pre-scale and report timing of this line" : "Pre-scale of this line");
+            ImGui::SetItemTooltip(show_raw_accel ? "Configure DPI scaling and poll timing" : "Configure DPI scaling");
             ImGui::EndMenu();
         }
         for (const Profiles::ConnectedMouse &mouse : view.touchpads)
@@ -877,11 +877,11 @@ namespace ProfilesGui {
             }
             std::string label = Profiles::DeviceId(line.vendor, line.product) + ": " + line.profile;
             bool open = ImGui::BeginMenu(label.c_str());
-            ImGui::SetItemTooltip("A mouse in devices.conf that is not connected");
+            ImGui::SetItemTooltip("Disconnected device saved in devices.conf");
             if (open) {
                 if (ImGui::MenuItem("Forget"))
                     action = PendingDeviceAction{DeviceActionKind::Forget, line.vendor, line.product, {}, {}};
-                ImGui::SetItemTooltip("Remove this mouse's line");
+                ImGui::SetItemTooltip("Remove this entry from devices.conf");
                 ImGui::EndMenu();
             }
         }
@@ -898,94 +898,143 @@ namespace ProfilesGui {
     void ProfilePicker(const Parameters &current, const Load &load) {
         std::string preview = TargetLabel(editing_profile);
         std::optional<std::string> switch_target;
+        const float manage_width = ImGui::CalcTextSize("Actions").x + ImGui::GetStyle().FramePadding.x * 2 + 8;
+        const float combo_width = std::max(80.0f, ImGui::GetContentRegionAvail().x - manage_width -
+                                                       ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SetNextItemWidth(combo_width);
         if (ImGui::BeginCombo("##Profile", preview.c_str())) {
             if (ImGui::Selectable(TargetLabel("").c_str(), EditingDefault()) && !EditingDefault())
                 switch_target = "";
-            ImGui::SetItemTooltip("Edit the default config");
+            ImGui::SetItemTooltip("Edit fallback Default config");
             for (const std::string &name : view.names) {
                 if (ImGui::Selectable(TargetLabel(name).c_str(), name == editing_profile) && name != editing_profile)
                     switch_target = name;
-                ImGui::SetItemTooltip("Edit this profile");
+                ImGui::SetItemTooltip("Edit profile \"%s\"", name.c_str());
             }
             ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip("What you edit: the default or a saved profile");
+        ImGui::SetItemTooltip("Select Default or a saved profile to edit");
+        ImGui::SameLine();
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        if (ImGui::Button("Actions", {manage_width, 0}))
+            ImGui::OpenPopup("ProfileActions");
+        ImGui::PopStyleVar();
+        ImGui::SetItemTooltip("Save new profile, copy to Default, or delete");
+        if (ImGui::BeginPopup("ProfileActions")) {
+            if (ImGui::MenuItem("Save as new profile...")) {
+                if (edited_saved) {
+                    profile_name[0] = '\0';
+                    save_as_problem.clear();
+                    confirm_overwrite = false;
+                    open_new_profile = true;
+                } else {
+                    Message("Save or reset your unsaved changes before cloning this profile.");
+                }
+            }
+            ImGui::SetItemTooltip("Save these settings under a new profile name");
+            if (!EditingDefault()) {
+                if (ImGui::MenuItem("Copy into Default"))
+                    RequestSwitch("", load, current);
+                ImGui::SetItemTooltip("Copy this curve into Default");
+                ImGui::Separator();
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.65f, 0.20f, 0.20f, 0.85f));
+                if (ImGui::MenuItem("Delete profile..."))
+                    open_delete = true;
+                ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("Delete \"%s\" from backend and disk", editing_profile.c_str());
+            }
+            ImGui::EndPopup();
+        }
         if (switch_target)
             RequestSwitch(*switch_target, load);
 
         if (view.status) {
             bool loaded = EditingDefault() || view.status->profiles.count(editing_profile);
-            const char *state = !loaded         ? "Not in the driver"
+            const char *state = !loaded         ? "Not loaded"
                                 : !edited_applied ? "Edited"
-                                : edited_dirty  ? "Applied, not saved"
-                                                : "Matches saved file";
+                                : edited_dirty  ? "Applied in memory"
+                                                : "Saved";
             ImGui::TextDisabled("%s", state);
             if (!EditingDefault()) {
                 std::size_t active_mice = 0;
                 std::size_t matching_mice = 0;
+                std::set<std::string> used_profiles;
+                std::string mouse_list;
                 for (const Profiles::LiveMouse &mouse : view.status->mice) {
                     if (mouse.disabled || mouse.claimed)
                         continue;
                     active_mice++;
+                    std::string used = mouse.profile.empty() ? "Default" : mouse.profile;
+                    used_profiles.insert(used);
                     if (mouse.profile == editing_profile)
                         matching_mice++;
+                    if (!mouse_list.empty())
+                        mouse_list += '\n';
+                    mouse_list += mouse.name + ": " + used;
                 }
                 if (active_mice > 0 && matching_mice == active_mice) {
                     ImGui::TextColored(Good, "Active on connected mice");
-                } else if (active_mice > 0) {
-                    ImGui::TextColored(Notice, matching_mice ? "Active on some mice" : "Not on active mice");
-                    if (ImGui::Button("Use on connected mice", {-1, 0}))
+                    WrappedTooltip(mouse_list);
+                } else if (active_mice == 0) {
+                    ImGui::TextDisabled("No active mice");
+                    ImGui::SetItemTooltip("Assign mice in Devices once connected");
+                } else {
+                    std::string active_text =
+                        matching_mice > 0
+                            ? std::to_string(matching_mice) + "/" + std::to_string(active_mice) + " mice active"
+                        : used_profiles.size() == 1 ? "Mice use: " + *used_profiles.begin()
+                                                    : "Mice use mixed profiles";
+                    ImGui::TextColored(Notice, "%s", active_text.c_str());
+                    WrappedTooltip(mouse_list);
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.36f, 0.56f, 0.65f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.48f, 0.78f, 0.85f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.54f, 0.90f, 1.0f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+                    if (ImGui::Button("Use for all mice", {-1, 0}))
                         AssignConnectedMice(editing_profile);
-                    ImGui::SetItemTooltip(
-                        "Switch all connected mice to this profile in devices.conf and the driver");
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor(3);
+                    ImGui::SetItemTooltip("Assign connected mice to \"%s\" in devices.conf",
+                                          editing_profile.c_str());
                 }
             }
-        }
-
-        if (ImGui::Button("Save as new profile...", {-1, 0})) {
-            if (edited_saved) {
-                profile_name[0] = '\0';
-                save_as_problem.clear();
-                confirm_overwrite = false;
-                open_new_profile = true;
-            } else {
-                Message("Save or reset the applied changes first, so this target's file and the driver agree");
-            }
-        }
-        ImGui::SetItemTooltip("Save these settings under a new name");
-        if (!EditingDefault()) {
-            if (ImGui::Button("Delete profile...", {-1, 0}))
-                open_delete = true;
-            ImGui::SetItemTooltip("Delete this profile and its file");
-            if (ImGui::Button("Copy into default", {-1, 0}))
-                RequestSwitch("", load, current);
-            ImGui::SetItemTooltip("Edit the default with this curve");
         }
     }
 
     void ModeProfiles(AccelMode mode, const Load &load) {
         bool listed = false;
         std::optional<std::string> switch_target;
+        std::set<std::string> active_profiles;
+        if (view.status) {
+            for (const Profiles::LiveMouse &mouse : view.status->mice) {
+                if (!mouse.disabled && !mouse.claimed && !mouse.profile.empty())
+                    active_profiles.insert(mouse.profile);
+            }
+        }
         for (const auto &[name, params] : view.files) {
             if (params.accelMode != mode)
                 continue;
             listed = true;
             bool editing = name == editing_profile;
+            bool active = active_profiles.count(name) > 0;
             ImGui::Indent(14);
-            ImGui::PushStyleColor(ImGuiCol_Text, editing ? Accent : Muted);
+            ImGui::PushStyleColor(ImGuiCol_Text, active ? Good : Muted);
+            ImGui::Bullet();
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, editing ? Accent : active ? ImVec4(0.92f, 0.94f, 0.96f, 1) : Muted);
             ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(1, 1, 1, 0.06f));
             ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(1, 1, 1, 0.1f));
-            ImGui::Bullet();
-            ImGui::SameLine();
             if (ImGui::Selectable(name.c_str(), editing) && !editing)
                 switch_target = name;
             ImGui::PopStyleColor(4);
-            ImGui::SetItemTooltip(editing ? "Being edited" : "Open this saved profile");
+            ImGui::SetItemTooltip("%s", editing ? (active ? "Open in editor · active on mice" : "Open in editor")
+                                                : (active ? "Click to edit · active on mice" : "Click to edit"));
             ImGui::Unindent(14);
         }
         if (listed)
-            ImGui::Dummy(ImVec2(0, 6));
+            ImGui::Dummy(ImVec2(0, 4));
         if (switch_target)
             RequestSwitch(*switch_target, load);
     }
@@ -1023,48 +1072,48 @@ namespace ProfilesGui {
 
         ImGui::SeparatorText("Raw Accel");
         if (EditingDefault()) {
-            change |= Slider("##MinTime", &params.minTime, 0, 10, "Min Time %0.4f ms", "Shortest time counted between reports");
-            change |= Slider("##MaxTime", &params.maxTime, 1, 1000, "Max Time %0.1f ms", "Longest time counted between reports",
+            change |= Slider("##MinTime", &params.minTime, 0, 10, "Min Time %0.4f ms", "Lower bound on time between packets");
+            change |= Slider("##MaxTime", &params.maxTime, 1, 1000, "Max Time %0.1f ms", "Upper bound on time between packets",
                              true);
             change |= ImGui::Toggle("Fixed time", &params.fixedTime);
-            ImGui::SetItemTooltip("Count every report as Min Time apart");
+            ImGui::SetItemTooltip("Use Min Time for every packet instead of measured interval");
         }
         change |= ImGui::Toggle("Truncate carry", &params.truncateCarry);
-        ImGui::SetItemTooltip("Cut leftover fractions toward zero instead of rounding");
+        ImGui::SetItemTooltip("Truncate sub-pixel remainders instead of rounding");
         change |= ImGui::Toggle("Clock on any report", &params.clockOnAnyReport);
-        ImGui::SetItemTooltip("Time speed from every report, clicks included");
+        ImGui::SetItemTooltip("Reset packet timer on clicks and wheel events too");
         change |= ImGui::Toggle("Exact math", &params.exactMath);
-        ImGui::SetItemTooltip("More precise power and square root, slightly slower");
+        ImGui::SetItemTooltip("Use slower high-precision power and square root");
 
         ImGui::SeparatorText("Speed");
-        change |= Slider("##LpNorm", &params.lpNorm, 1, 64, "Lp Norm %0.2f", "How X and Y combine into speed; 2 is distance",
+        change |= Slider("##LpNorm", &params.lpNorm, 1, 64, "Lp Norm %0.2f", "Axis norm for speed magnitude (2 = Euclidean)",
                          true);
-        change |= Slider("##DomainX", &params.domainX, 0.01f, 10, "Domain X %0.2f", "Scales horizontal speed before the curve",
+        change |= Slider("##DomainX", &params.domainX, 0.01f, 10, "Domain X %0.2f", "Horizontal input speed scale",
                          true);
-        change |= Slider("##DomainY", &params.domainY, 0.01f, 10, "Domain Y %0.2f", "Scales vertical speed before the curve",
+        change |= Slider("##DomainY", &params.domainY, 0.01f, 10, "Domain Y %0.2f", "Vertical input speed scale",
                          true);
-        change |= Slider("##RangeX", &params.rangeX, 0, 10, "Range X %0.2f", "How strongly the curve acts on horizontal movement");
-        change |= Slider("##RangeY", &params.rangeY, 0, 10, "Range Y %0.2f", "How strongly the curve acts on vertical movement");
+        change |= Slider("##RangeX", &params.rangeX, 0, 10, "Range X %0.2f", "Horizontal acceleration scale");
+        change |= Slider("##RangeY", &params.rangeY, 0, 10, "Range Y %0.2f", "Vertical acceleration scale");
 
         ImGui::SeparatorText("Smoothing half-life");
         change |= Slider("##InputHalfLife", &params.inputSmoothHalfLife, 0, 1000, "Input %0.2f ms",
-                         "Smooths the input speed; 0 is off", true);
+                         "EMA half-life on input speed (0 disables)", true);
         change |= Slider("##ScaleHalfLife", &params.scaleSmoothHalfLife, 0, 1000, "Scale %0.2f ms",
-                         "Smooths the sensitivity; 0 is off", true);
+                         "EMA half-life on output gain (0 disables)", true);
         change |= Slider("##OutputHalfLife", &params.outputSmoothHalfLife, 0, 1000, "Output %0.2f ms",
-                         "Smooths the output speed; 0 is off", true);
+                         "EMA half-life on output speed (0 disables)", true);
 
-        ImGui::SeparatorText("Snapping and limits");
-        change |= Slider("##AxisSnap", &params.axisSnap, 0, 45, "Axis Snap %0.1f deg", "Puts near-axis movement on the axis");
+        ImGui::SeparatorText("Snapping & limits");
+        change |= Slider("##AxisSnap", &params.axisSnap, 0, 45, "Axis Snap %0.1f deg", "Snap near-axis movement onto X/Y");
         change |= Slider("##SpeedClamp", &params.speedClamp, 0, 1000, "Speed Cap %0.1f",
-                         "Shrinks movement faster than this; 0 is off", true);
-        change |= Slider("##RatioLR", &params.ratioLR, 0.01f, 10, "Left/Right %0.2f", "Multiplier for leftward movement",
+                         "Clamp output above this speed (0 disables)", true);
+        change |= Slider("##RatioLR", &params.ratioLR, 0.01f, 10, "Left/Right %0.2f", "Sensitivity multiplier when moving left",
                          true);
-        change |= Slider("##RatioUD", &params.ratioUD, 0.01f, 10, "Up/Down %0.2f", "Multiplier for upward movement", true);
+        change |= Slider("##RatioUD", &params.ratioUD, 0.01f, 10, "Up/Down %0.2f", "Sensitivity multiplier when moving up", true);
 
         ImGui::SeparatorText("By component");
-        change |= ImGui::Toggle("Own vertical curve", &params.byComponent);
-        ImGui::SetItemTooltip("Vertical movement gets its own speed and curve");
+        change |= ImGui::Toggle("Separate Y curve", &params.byComponent);
+        ImGui::SetItemTooltip("Compute X and Y curves independently");
         if (params.byComponent)
             change |= VerticalCurve(params.yCurve);
         return change;

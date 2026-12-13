@@ -220,12 +220,13 @@ The audit of the GUI found and this port fixes:
   `view.status->mice`; actions run after the loop finishes, covered under
   ASan+UBSan by `YeetMouseGuiTests`.
 - **Daemon errors and backend label clarity**: with the module absent
-  and the daemon stopped, the status line reads "yeetmoused is not
-  running" (and the launch modal explains), Apply/Save/Reset stay
-  disabled, and a refused apply shows the daemon's reason — which names
-  the offending value — instead of a generic "could not be written". When
-  connected, the status pill explicitly shows **Userspace daemon live** vs
-  **Kernel driver live** so you can always see which backend is active.
+  and the daemon stopped, the status line reads "Daemon not running"
+  and Apply/Save/Reset stay disabled; a refused apply shows the daemon's
+  reason instead of a generic error. When connected, the status pill
+  explicitly shows **Userspace daemon active** vs **Kernel driver active**,
+  the profile sidebar highlights profiles active on connected mice, and
+  profile actions (`Save as new...`, `Copy into Default`, `Delete...`)
+  sit cleanly in the `Actions` menu beside the profile selector.
 - **Custom Curve, LUT, and Import crash hardening**: fixed `ImPlot::DragPoint`
   null pointer dereferences on optional `out_*` arguments, 2-point
   `SmoothBezier` vector sizing (`control_points` sizing and `Link Control Points`
@@ -260,10 +261,8 @@ factor.
 
 ## Measured latency
 
-Machine: Apple MacBook Pro (16-inch, M1 Max, 2021), core 2 pinned,
-kernel 7.3.0, gcc 16.2.0 with the arm64 kernel's flags. Full output in
-`.devshell/final-bench.txt`; the Phase 1 baseline in
-`.devshell/baseline-bench.txt`.
+Reference run (`aarch64-linux`, core 2 pinned,
+kernel 7.3.0, gcc 16.2.0 with the arm64 kernel's flags) via `tools/bench/run.sh`:
 
 ### The engine is unchanged by the port
 
@@ -367,7 +366,7 @@ nanoseconds, pooled over 3 rounds of 10,000 packets per curve.
 - `YeetMouseTests` (including `TestUserspaceParity`, `TestDaemonIPC`, and
   GUI curve/config crash regression checks): passes cleanly, including under
   Clang ASan + UBSan (`-fno-sanitize-recover=all`).
-- `tests/proofs/run.sh` under CBMC 6.11.0 (verified on Ryzen 9 9950X3D):
+- `tools/proofs` under CBMC 6.11.0 (`tests/proofs/run.sh`, verified on `x86_64-linux`):
   all 6 formal proofs hold with zero failures (`div_defined` 0/35,
   `mul_guard` 0/16, `pow_guard` 0/75, `accel_lut` 0/3542, `lut_parse`
   0/3543, `power_constants` 0/3912).

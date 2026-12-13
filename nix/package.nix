@@ -56,6 +56,8 @@ stdenv.mkDerivation rec {
         --prefix PATH : ${lib.makeBinPath PATH}
       install -Dm644 $sourceRoot/media/yeetmouse.png \
         $out/share/icons/hicolor/256x256/apps/yeetmouse.png
+      install -Dm644 $sourceRoot/media/yeetmouse.svg \
+        $out/share/icons/hicolor/scalable/apps/yeetmouse.svg
       runHook postInstall
     '';
 
@@ -67,9 +69,9 @@ stdenv.mkDerivation rec {
       exec = pname;
       icon = pname;
       type = "Application";
-      desktopName = "Yeetmouse GUI";
+      desktopName = "YeetMouse";
       startupWMClass = "yeetmouse";
-      comment = "Yeetmouse Configuration Tool";
+      comment = "Configure mouse acceleration curves and per-device profiles";
       categories = [
         "Settings"
         "HardwareSettings"

@@ -14,6 +14,7 @@ GUI_BINARY := YeetMouseGui
 GUI_INSTALL_NAME := yeetmouse
 DESKTOP_FILE := install_files/yeetmouse.desktop
 ICON_FILE := media/yeetmouse.png
+SVG_ICON_FILE := media/yeetmouse.svg
 
 YEETMOUSECTLDIR=$(shell pwd)/tools/yeetmousectl
 DAEMONDIR?=$(shell pwd)/daemon
@@ -108,8 +109,10 @@ install_gui_files:
 	install -m 755 -v -D gui/$(GUI_BINARY) $(DESTDIR)/usr/bin/$(GUI_INSTALL_NAME)
 	install -m 755 -v -d $(DESTDIR)/usr/share/applications
 	install -m 755 -v -d $(DESTDIR)/usr/share/icons/hicolor/256x256/apps
+	install -m 755 -v -d $(DESTDIR)/usr/share/icons/hicolor/scalable/apps
 	install -m 644 -v $(DESKTOP_FILE) $(DESTDIR)/usr/share/applications/yeetmouse.desktop
 	install -m 644 -v $(ICON_FILE) $(DESTDIR)/usr/share/icons/hicolor/256x256/apps/yeetmouse.png
+	install -m 644 -v $(SVG_ICON_FILE) $(DESTDIR)/usr/share/icons/hicolor/scalable/apps/yeetmouse.svg
 
 install_gui:
 	$(MAKE) GUI
@@ -136,6 +139,7 @@ remove_gui:
 	rm -f $(DESTDIR)/usr/bin/$(GUI_INSTALL_NAME)
 	rm -f $(DESTDIR)/usr/share/applications/yeetmouse.desktop
 	rm -f $(DESTDIR)/usr/share/icons/hicolor/256x256/apps/yeetmouse.png
+	rm -f $(DESTDIR)/usr/share/icons/hicolor/scalable/apps/yeetmouse.svg
 
 install_userspace: yeetmoused yeetmousectl
 	@echo -e "\n::\033[34m Installing userspace tools\033[0m"

@@ -1,5 +1,6 @@
 #include "gui.h"
 #include "ConfigHelper.h"
+#include "WindowIcon.h"
 #include "fonts.h"
 #include <cstdio>
 #define GL_SILENCE_DEPRECATION
@@ -36,18 +37,19 @@ static void SetupImGuiStyle()
     style.PopupRounding = 0.0f;
     style.PopupBorderSize = 1.0f;
     style.FramePadding = ImVec2(4.0f, 3.0f);
-    style.FrameRounding = 4.0f;
+    style.FrameRounding = 5.0f;
     style.FrameBorderSize = 0.0f;
-    style.ItemSpacing = ImVec2(8.0f, 4.0f);
-    style.ItemInnerSpacing = ImVec2(4.0f, 4.0f);
-    style.CellPadding = ImVec2(4.0f, 2.0f);
+    style.ItemSpacing = ImVec2(8.0f, 5.0f);
+    style.ItemInnerSpacing = ImVec2(5.0f, 4.0f);
+    style.CellPadding = ImVec2(5.0f, 3.0f);
     style.IndentSpacing = 21.0f;
     style.ColumnsMinSpacing = 6.0f;
-    style.ScrollbarSize = 14.0f;
+    style.ScrollbarSize = 12.0f;
     style.ScrollbarRounding = 9.0f;
     style.GrabMinSize = 10.0f;
     style.GrabRounding = 4.0f;
-    style.TabRounding = 4.0f;
+    style.PopupRounding = 6.0f;
+    style.TabRounding = 5.0f;
     style.TabBorderSize = 0.0f;
     style.TabMinWidthForCloseButton = 0.0f;
     style.ColorButtonPosition = ImGuiDir_Right;
@@ -76,9 +78,9 @@ static void SetupImGuiStyle()
     style.Colors[ImGuiCol_CheckMark] = ImVec4(0.4274509847164154f, 0.6901960968971252f, 1.0f, 1.0f);
     style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.4098039507865906f, 0.4098039507865906f, 0.4098039507865906f, 1.0f);
     style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.4291845560073853f, 0.6899459362030029f, 1.0f, 1.0f);
-    style.Colors[ImGuiCol_Button] = ImVec4(0.1671056598424911f, 0.516862154006958f, 0.9270386099815369f, 1.0f);
-    style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.2588235437870026f, 0.5882353186607361f, 0.9764705896377563f, 1.0f);
-    style.Colors[ImGuiCol_ButtonActive] = ImVec4(0.2360514998435974f, 0.6279113292694092f, 1.0f, 1.0f);
+    style.Colors[ImGuiCol_Button] = ImVec4(0.17f, 0.19f, 0.22f, 1.0f);
+    style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.24f, 0.27f, 0.31f, 1.0f);
+    style.Colors[ImGuiCol_ButtonActive] = ImVec4(0.29f, 0.33f, 0.38f, 1.0f);
     style.Colors[ImGuiCol_Header] = ImVec4(0.168627455830574f, 0.5176470875740051f, 0.9254902005195618f, 1.0f);
     style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.2588235437870026f, 0.5882353186607361f, 0.9764705896377563f, 1.0f);
     style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.2352941185235977f, 0.6274510025978088f, 1.0f, 1.0f);
@@ -155,6 +157,14 @@ int GUI::Setup(int (*OnGui)())
         glfwTerminate();
         return 1;
     }
+#ifdef GLFW_PLATFORM_WAYLAND
+    if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) {
+#endif
+        GLFWimage window_icon{YeetMouseIconWidth, YeetMouseIconHeight, YeetMouseIconRgba};
+        glfwSetWindowIcon(window, 1, &window_icon);
+#ifdef GLFW_PLATFORM_WAYLAND
+    }
+#endif
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1); // Enable 'vsync'
 

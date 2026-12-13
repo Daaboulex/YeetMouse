@@ -151,31 +151,31 @@ namespace Profiles::Backend {
         public:
             Kind GetKind() const override { return Kind::Userspace; }
             const char *DisplayName() const override { return "yeetmoused"; }
-            const char *LiveStatusLabel() const override { return "Userspace daemon live"; }
+            const char *LiveStatusLabel() const override { return "Userspace daemon active"; }
             const char *LiveStatusTip() const override {
-                return "yeetmoused answers on its socket and reports its settings";
+                return "Accelerating mice in userspace via yeetmoused and uinput";
             }
 
             std::string ShortProblem(int error_code) const override {
                 switch (error_code) {
                     case ECONNREFUSED:
                     case ENOENT:
-                        return "yeetmoused is not running";
+                        return "Daemon not running";
                     case EACCES:
                         return "Cannot reach yeetmoused";
                     case EPROTO:
-                        return "yeetmoused and these tools disagree";
+                        return "Version mismatch with yeetmoused";
                     default:
-                        return "yeetmoused unreadable";
+                        return "Cannot read yeetmoused status";
                 }
             }
 
             std::string WriteFailureDetail(const std::string &target) const override {
-                return target + ": yeetmoused rejected or could not receive the parameters";
+                return target + ": yeetmoused could not apply these settings";
             }
 
             std::string ReadFailureDetail() const override {
-                return "Failed to read the parameters from yeetmoused: is yeetmoused running?";
+                return "Could not read parameters from yeetmoused (check that yeetmoused is running)";
             }
 
             std::string ReadStatus() override { return Daemon::Status(); }
@@ -238,34 +238,33 @@ namespace Profiles::Backend {
         public:
             Kind GetKind() const override { return Kind::Kernel; }
             const char *DisplayName() const override { return "yeetmouse kernel driver"; }
-            const char *LiveStatusLabel() const override { return "Kernel driver live"; }
+            const char *LiveStatusLabel() const override { return "Kernel driver active"; }
             const char *LiveStatusTip() const override {
-                return "The kernel driver is loaded and reports its settings";
+                return "Accelerating mice inside the yeetmouse kernel module";
             }
 
             std::string ShortProblem(int error_code) const override {
                 switch (error_code) {
                     case EPROTO:
-                        return "Reboot to load the new driver";
+                        return "Reboot to load updated driver";
                     case ENOENT:
                         if (ConfiguredSelection() == Selection::Auto && !std::filesystem::exists(SysfsModuleDir))
                             return "Driver/daemon not running";
                         return "Driver not loaded";
                     case EACCES:
-                        return "Not in the yeetmouse group";
+                        return "Not in yeetmouse group";
                     default:
-                        return "Driver unreadable";
+                        return "Cannot read driver status";
                 }
             }
 
             std::string WriteFailureDetail(const std::string &target) const override {
-                return target + " was not applied: the parameters under " + std::string(SysfsParamsDir) +
-                       " could not be written";
+                return target + ": failed writing parameters under " + std::string(SysfsParamsDir);
             }
 
             std::string ReadFailureDetail() const override {
-                return "Failed to read the driver parameters under " + std::string(SysfsParamsDir) +
-                       ": is the module loaded?";
+                return "Could not read driver parameters under " + std::string(SysfsParamsDir) +
+                       " (check that the module is loaded)";
             }
 
             std::string ReadStatus() override {

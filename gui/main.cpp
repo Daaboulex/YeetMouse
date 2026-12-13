@@ -40,15 +40,15 @@ void DroppedFilesCallback(GLFWwindow* window, int path_count, const char* paths[
 
 static const char *const ModeTips[] = {
     "No curve",
-    "Sensitivity grows in a straight line with speed",
-    "Sensitivity follows a power of speed",
-    "Sensitivity rises from 1 as speed grows",
-    "S-shaped rise around a midpoint",
-    "Lower below the sync speed, higher above it",
-    "Rises quickly, then levels off at a limit",
-    "Steps up from one sensitivity to another",
-    "Your own table of points",
-    "Draw the curve with points",
+    "Linear gain increase with speed",
+    "Power-law curve against speed",
+    "Steeper rise above 1 sensitivity",
+    "Smooth S-curve around midpoint",
+    "Slower below sync speed, faster above",
+    "Fast initial rise leveling at a limit",
+    "Steps between base and upper sensitivity",
+    "Explicit speed-to-gain lookup table",
+    "Smooth Bezier curve with control points",
 };
 static_assert(sizeof(ModeTips) / sizeof(char *) == AccelMode_Count);
 
@@ -100,10 +100,10 @@ static int OnGui() {
                 ImGui::BeginDisabled(!valid);
                 if (ImGui::MenuItem("YeetMouse config..."))
                     ConfigHelper::ExportPlainText(params[selected_mode], true);
-                ImGui::SetItemTooltip("%s", valid ? "Save the editor's settings as a YeetMouse config" : invalid);
-                if (ImGui::MenuItem("config.h (older YeetMouse)..."))
+                ImGui::SetItemTooltip("%s", valid ? "Export settings as a YeetMouse config file" : invalid);
+                if (ImGui::MenuItem("config.h (legacy)..."))
                     ConfigHelper::ExportConfig(params[selected_mode], true);
-                ImGui::SetItemTooltip("%s", valid ? "For older YeetMouse, which builds settings into the driver" : invalid);
+                ImGui::SetItemTooltip("%s", valid ? "Export C header for compile-time driver builds" : invalid);
                 ImGui::EndDisabled();
                 ProfilesGui::RawAccelExports(params[selected_mode]);
                 ImGui::EndMenu();
@@ -115,11 +115,11 @@ static int OnGui() {
             if (ImGui::MenuItem("Copy settings"))
                 ImGui::SetClipboardText(ConfigHelper::ExportPlainText(params[selected_mode], false).c_str());
             ImGui::EndDisabled();
-            ImGui::SetItemTooltip("%s", valid ? "Copy the editor's settings as YeetMouse config text" : invalid);
+            ImGui::SetItemTooltip("%s", valid ? "Copy settings as YeetMouse config text" : invalid);
             if (ImGui::MenuItem("Paste settings") &&
                 ConfigHelper::ImportClipboard(LUT_user_data, ImGui::GetClipboardText(), imported_params))
                 LoadIntoEditor(imported_params);
-            ImGui::SetItemTooltip("Load YeetMouse config text from the clipboard into the editor");
+            ImGui::SetItemTooltip("Load YeetMouse config text from clipboard");
             ImGui::EndMenu();
         }
         ProfilesGui::ViewMenu();
@@ -204,19 +204,19 @@ static int OnGui() {
 #else
         if (params[selected_mode].useAnisotropy) {
             change |= ImGui::SliderFloat("##Sens_Param", &params[selected_mode].sens, 0.005, 5, "Sensitivity X %.3f");
-            ImGui::SetItemTooltip("Multiplies horizontal output");
+            ImGui::SetItemTooltip("Horizontal sensitivity multiplier");
             change |= ImGui::SliderFloat("##RatioYX_Param", &params[selected_mode].ratioYX, 0.005, 5, "Ratio Y/X %.3f");
             ImGui::SetItemTooltip("Vertical sensitivity relative to horizontal");
         } else {
             change |= ImGui::SliderFloat("##Sens_Param", &params[selected_mode].sens, 0.005, 5, "Sensitivity %.3f");
-            ImGui::SetItemTooltip("Multiplies all output");
+            ImGui::SetItemTooltip("Base sensitivity multiplier");
         }
         change |= ImGui::SliderFloat("##OutCap_Param", &params[selected_mode].outCap, 0, 5, "Output Cap. %0.2f");
-        ImGui::SetItemTooltip("Top sensitivity overall; 0 is off");
+        ImGui::SetItemTooltip("Maximum output sensitivity (0 disables)");
         change |= ImGui::SliderFloat("##InCap_Param", &params[selected_mode].inCap, 0, 120, "Input Cap. %0.2f");
-        ImGui::SetItemTooltip("Curve stops changing above this speed; 0 is off");
+        ImGui::SetItemTooltip("Speed ceiling above which sensitivity stops rising (0 disables)");
         change |= ImGui::SliderFloat("##Offset_Param", &params[selected_mode].offset, -50, 50, "Offset %0.2f");
-        ImGui::SetItemTooltip("Speed the curve starts from");
+        ImGui::SetItemTooltip("Input speed threshold before acceleration starts");
         bool pre_scale_change = ProfilesGui::EditingDefault() && ImGui::SliderFloat("##PreScale_Param", &params[selected_mode].preScale, 0.01, 10, "Pre-Scale %0.2f");
 #endif
         if (pre_scale_change) {
@@ -1288,23 +1288,23 @@ static int OnGui() {
             ProfilesGui::ResetEdited(LoadIntoEditor);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", !ProfilesGui::Unavailable().empty() ? ProfilesGui::Unavailable().c_str()
-                                      : can_reset                        ? "Back to the saved file"
-                                                                         : "Matches the saved file");
+                                      : can_reset                        ? "Discard edits and reload saved file"
+                                                                         : "Matches saved file");
 
         ImGui::SameLine();
 
         bool can_apply = blocked.empty() && !ProfilesGui::Applied();
         if (colored(can_apply, 0.6f, "Apply", {third, -1}))
             ProfilesGui::ApplyEdited(edited);
-        explain(can_apply ? "Use these settings now; the file stays as it is"
-                          : "Already loaded in the driver for this profile (use 'Use on connected mice' or Devices menu to switch a mouse)");
+        explain(can_apply ? "Apply to backend without saving to disk"
+                          : "Matches active profile in backend");
 
         ImGui::SameLine();
 
         bool can_save = blocked.empty() && !ProfilesGui::Saved();
         if (colored(can_save, 0.3f, "Save", {-1, -1}))
             ProfilesGui::SaveEdited(edited);
-        explain(can_save ? "Save to the file and use these settings" : "No unsaved changes");
+        explain(can_save ? "Save to disk and apply to backend" : "No unsaved changes");
 
         ImGui::SetWindowFontScale(1.f);
     } else

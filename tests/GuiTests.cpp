@@ -208,7 +208,7 @@ int main() {
 
     // Verify unified backend detection and immediate SyncEditedState on switch/edit/apply/save/reset:
     assert(Profiles::Backend::Active().GetKind() == Profiles::Backend::Kind::Userspace);
-    assert(std::string(Profiles::Backend::Describe().status_label) == "Userspace daemon live");
+    assert(std::string(Profiles::Backend::Describe().status_label) == "Userspace daemon active");
     assert(ProfilesGui::Applied() && ProfilesGui::Saved());
     assert(ProfilesGui::Live().has_value() && std::fabs(ProfilesGui::Live()->sens - current.sens) < 1e-4f);
 

@@ -59,7 +59,7 @@ let
             type = floatRange 0.1 10.0;
             default = 6.0;
             apply = toString;
-            description = "Only used when useSmoothing is enabled, it a applies a smooth cap to the set value";
+            description = "Smooth cap target sensitivity when useSmoothing is enabled";
           };
         };
       };
@@ -115,7 +115,7 @@ let
             type = floatRange 0.1 10.0;
             default = 6.0;
             apply = toString;
-            description = "Only used when useSmoothing is enabled, it a applies a smooth cap to the set value";
+            description = "Smooth cap target sensitivity when useSmoothing is enabled";
           };
         };
       };
@@ -176,7 +176,7 @@ let
             type = floatRange 0.1 10.0;
             default = 6.0;
             apply = toString;
-            description = "Only used when useSmoothing is enabled, it a applies a smooth cap to the set value";
+            description = "Smooth cap target sensitivity when useSmoothing is enabled";
           };
         };
       };
