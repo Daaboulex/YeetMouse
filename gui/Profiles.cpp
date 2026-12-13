@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -17,13 +18,17 @@
 #include <sstream>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <thread>
 #include <tuple>
 #include <unistd.h>
 
 #include "ConfigHelper.h"
 #include "FunctionHelper.h"
 #include "FixedPoint.h"
+#include "../daemon/ipc.h"
 #include "../driver/profile_table.h"
 
 namespace Profiles {
@@ -92,6 +97,275 @@ namespace Profiles {
             int fd;
         };
     }
+
+    namespace Daemon {
+        namespace {
+            std::string last_problem;
+            std::unique_ptr<Connection> shared;
+
+            bool IsSocket(const std::string &path) {
+                struct stat info;
+                return stat(path.c_str(), &info) == 0 && S_ISSOCK(info.st_mode);
+            }
+
+            /* YEETMOUSE_SOCKET wins when set; otherwise the first candidate
+             * that exists, in the order clients document. */
+            std::string FindSocket() {
+                const char *env = getenv("YEETMOUSE_SOCKET");
+
+                if (env && env[0])
+                    return env;
+                const char *runtime = getenv("XDG_RUNTIME_DIR");
+
+                if (runtime && runtime[0]) {
+                    std::string path = std::string(runtime) + "/yeetmouse.sock";
+                    if (IsSocket(path))
+                        return path;
+                }
+                if (IsSocket("/run/yeetmouse.sock"))
+                    return "/run/yeetmouse.sock";
+                return "";
+            }
+
+            void ReadFull(int fd, void *buffer, std::size_t length) {
+                char *bytes = static_cast<char *>(buffer);
+
+                while (length) {
+                    ssize_t got = read(fd, bytes, length);
+                    if (got < 0) {
+                        if (errno == EINTR)
+                            continue;
+                        throw Refused(std::string("cannot read from yeetmoused: ") + std::strerror(errno), errno);
+                    }
+                    if (got == 0)
+                        throw Refused("yeetmoused closed the connection", ECONNRESET);
+                    bytes += got;
+                    length -= static_cast<std::size_t>(got);
+                }
+            }
+
+            void WriteFull(int fd, const void *buffer, std::size_t length) {
+                const char *bytes = static_cast<const char *>(buffer);
+
+                while (length) {
+                    ssize_t sent = write(fd, bytes, length);
+                    if (sent < 0) {
+                        if (errno == EINTR)
+                            continue;
+                        throw Refused(std::string("cannot write to yeetmoused: ") + std::strerror(errno), errno);
+                    }
+                    bytes += sent;
+                    length -= static_cast<std::size_t>(sent);
+                }
+            }
+
+            /* The daemon's refusal text when it sent one, the kernel's errno
+             * wording otherwise. */
+            std::string ProblemText(int status, const std::string &reply) {
+                if (!reply.empty() && reply.back() == '\0') {
+                    std::string text(reply, 0, reply.size() - 1);
+
+                    if (!text.empty())
+                        return text;
+                }
+                return DriverError(status < 0 ? -status : status);
+            }
+
+            int SharedRequest(__u32 command, const void *payload, std::size_t length, std::string &reply) {
+                if (!shared)
+                    shared = std::make_unique<Connection>();
+                try {
+                    return shared->Request(command, payload, length, reply);
+                } catch (const Refused &refused) {
+                    if (refused.code == ENOENT)
+                        throw; /* the socket is gone entirely; do not hammer it */
+                    shared = std::make_unique<Connection>(); /* the daemon restarted */
+                    return shared->Request(command, payload, length, reply);
+                }
+            }
+
+            std::string Strip(const std::string &text) {
+                if (!text.empty() && text.back() == '\0')
+                    return text.substr(0, text.size() - 1);
+                return text;
+            }
+        } // namespace
+
+        bool Active() {
+            std::string socket = FindSocket();
+
+            return !socket.empty() && IsSocket(socket);
+        }
+
+        Connection::Connection() : fd(-1) {
+            std::string path = FindSocket();
+
+            if (path.empty())
+                throw Refused("yeetmoused is not running: no socket in YEETMOUSE_SOCKET, "
+                              "$XDG_RUNTIME_DIR/yeetmouse.sock or /run/yeetmouse.sock",
+                              ENOENT);
+            /* A service starting up may not have created its socket yet. */
+            for (int attempt = 0;; attempt++) {
+                fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+                if (fd < 0)
+                    throw Refused(std::string("cannot create a yeetmoused socket: ") + std::strerror(errno), errno);
+                struct sockaddr_un address = {};
+
+                address.sun_family = AF_UNIX;
+                snprintf(address.sun_path, sizeof(address.sun_path), "%s", path.c_str());
+                if (connect(fd, reinterpret_cast<const struct sockaddr *>(&address), sizeof(address)) == 0)
+                    return;
+                int error = errno;
+
+                close(fd);
+                fd = -1;
+                if (attempt >= 20)
+                    throw Refused("cannot talk to yeetmoused on " + path + ": " + std::strerror(error), error);
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+
+        Connection::~Connection() {
+            if (fd >= 0)
+                close(fd); /* the daemon releases this connection's claims */
+        }
+
+        int Connection::Request(__u32 command, const void *payload, std::size_t length, std::string &reply) {
+            struct yeetmouse_ipc_header header = {YEETMOUSE_IPC_VERSION, command,
+                                                  static_cast<__u32>(length), 0};
+            struct yeetmouse_ipc_reply reply_header = {};
+
+            WriteFull(fd, &header, sizeof(header));
+            if (length)
+                WriteFull(fd, payload, length);
+            ReadFull(fd, &reply_header, sizeof(reply_header));
+            if (reply_header.version != YEETMOUSE_IPC_VERSION)
+                throw Refused("yeetmoused and these tools speak different IPC versions", EPROTO);
+            reply.resize(reply_header.length);
+            if (reply_header.length)
+                ReadFull(fd, &reply[0], reply_header.length);
+            return reply_header.status;
+        }
+
+        void Connection::Claim(const std::string &name) {
+            struct yeetmouse_name_args args = {};
+            std::string reply;
+            int status;
+
+            if (name.size() >= YEETMOUSE_NAME_LEN)
+                throw Refused("\"" + name + "\" is not a valid profile name");
+            std::copy(name.begin(), name.end(), args.name);
+            status = Request(YEETMOUSE_IPC_CLAIM, &args, sizeof(args), reply);
+            if (status)
+                throw Refused(ProblemText(status, reply), -status);
+        }
+
+        std::string Status() {
+            std::string reply;
+            int status = SharedRequest(YEETMOUSE_IPC_STATUS, nullptr, 0, reply);
+
+            if (status)
+                throw Refused(ProblemText(status, reply), -status);
+            return Strip(reply);
+        }
+
+        void LoadProfile(const yeetmouse_profile_args &args) {
+            std::string reply;
+            int status = SharedRequest(YEETMOUSE_IPC_LOAD_PROFILE, &args, sizeof(args), reply);
+
+            if (status) {
+                last_problem = ProblemText(status, reply);
+                throw Refused(last_problem, -status);
+            }
+        }
+
+        void DropProfile(const std::string &name) {
+            struct yeetmouse_name_args args = {};
+            std::string reply;
+            int status;
+
+            if (name.size() >= YEETMOUSE_NAME_LEN) {
+                last_problem = "\"" + name + "\" is not a valid profile name";
+                throw Refused(last_problem, EINVAL);
+            }
+            std::copy(name.begin(), name.end(), args.name);
+            status = SharedRequest(YEETMOUSE_IPC_DROP_PROFILE, &args, sizeof(args), reply);
+            if (status) {
+                last_problem = ProblemText(status, reply);
+                throw Refused(last_problem, -status);
+            }
+        }
+
+        void SetDevices(const yeetmouse_devices_args &args) {
+            std::string reply;
+            int status = SharedRequest(YEETMOUSE_IPC_SET_DEVICES, &args, sizeof(args), reply);
+
+            if (status) {
+                last_problem = ProblemText(status, reply);
+                throw Refused(last_problem, -status);
+            }
+        }
+
+        std::map<std::string, std::string> GetParams() {
+            std::string reply;
+            int status = SharedRequest(YEETMOUSE_IPC_GET_PARAMS, nullptr, 0, reply);
+            std::map<std::string, std::string> values;
+            std::size_t at = 0;
+
+            if (status)
+                throw Refused(ProblemText(status, reply), -status);
+            while (at + 2 * sizeof(__u32) <= reply.size()) {
+                __u32 name_length = 0, value_length = 0;
+                std::string name, value;
+
+                memcpy(&name_length, reply.data() + at, sizeof(name_length));
+                memcpy(&value_length, reply.data() + at + sizeof(__u32), sizeof(value_length));
+                at += sizeof(__u32) * 2;
+                if (at + name_length + value_length > reply.size())
+                    throw Refused("yeetmoused sent a truncated parameter list", EPROTO);
+                name.assign(reply.data() + at, name_length);
+                value.assign(reply.data() + at + name_length, value_length);
+                at += name_length + value_length;
+                values[Strip(name)] = Strip(value);
+            }
+            return values;
+        }
+
+        void SetParam(const std::string &name, const std::string &value) {
+            std::string payload;
+            std::string reply;
+            int status;
+
+            payload += name;
+            payload += '\0';
+            payload += value;
+            payload += '\0';
+            status = SharedRequest(YEETMOUSE_IPC_SET_PARAM, payload.data(), payload.size(), reply);
+            if (status) {
+                last_problem = "setting " + name + ": " + ProblemText(status, reply);
+                throw Refused(last_problem, -status);
+            }
+        }
+
+        void Apply() {
+            std::string reply;
+            int status = SharedRequest(YEETMOUSE_IPC_APPLY, nullptr, 0, reply);
+
+            if (status) {
+                last_problem = ProblemText(status, reply);
+                throw Refused(last_problem, -status);
+            }
+        }
+
+        std::optional<std::string> ConsumeProblem() {
+            if (last_problem.empty())
+                return std::nullopt;
+            std::string problem = last_problem;
+
+            last_problem.clear();
+            return problem;
+        }
+    } // namespace Daemon
 
     std::string DeviceId(uint16_t vendor, uint16_t product) {
         char text[10];
@@ -351,10 +625,26 @@ namespace Profiles {
         yeetmouse_profile_args args;
         if (!DriverHelper::ProfileArgs(params, name, args))
             throw Refused("profile \"" + name + "\" holds a value too large for the driver");
+        if (Daemon::Active()) {
+            try {
+                Daemon::LoadProfile(args);
+            } catch (const Refused &refused) {
+                throw Refused("loading profile \"" + name + "\": " + refused.what(), refused.code);
+            }
+            return;
+        }
         Driver().Call(YEETMOUSE_IOCTL_LOAD_PROFILE, &args, "loading profile \"" + name + "\"");
     }
 
     void DriverDrop(const std::string &name) {
+        if (Daemon::Active()) {
+            try {
+                Daemon::DropProfile(name);
+            } catch (const Refused &refused) {
+                throw Refused("dropping profile \"" + name + "\": " + refused.what(), refused.code);
+            }
+            return;
+        }
         yeetmouse_name_args args{};
         if (name.size() >= YEETMOUSE_NAME_LEN)
             throw Refused("\"" + name + "\" is not a valid profile name");
@@ -364,6 +654,14 @@ namespace Profiles {
 
     void DriverSetDevices(const std::vector<DeviceLine> &lines) {
         yeetmouse_devices_args args = DevicesArgs(lines);
+        if (Daemon::Active()) {
+            try {
+                Daemon::SetDevices(args);
+            } catch (const Refused &refused) {
+                throw Refused(std::string("setting devices.conf: ") + refused.what(), refused.code);
+            }
+            return;
+        }
         Driver().Call(YEETMOUSE_IOCTL_SET_DEVICES, &args, "setting devices.conf");
     }
 
@@ -637,6 +935,11 @@ namespace Profiles {
     }
 
     LiveStatus DriverStatus() {
+        if (Daemon::Active()) {
+            std::istringstream stream(Daemon::Status());
+
+            return ReadStatus(stream);
+        }
         int fd = open(DevicePath, O_RDONLY | O_CLOEXEC);
         if (fd < 0) {
             int error = errno;
@@ -707,7 +1010,20 @@ namespace Profiles {
 }
 
 namespace Profiles {
-    GameClaim::GameClaim(const std::string &name) : fd(open(DevicePath, O_RDWR | O_CLOEXEC)) {
+    GameClaim::GameClaim(const std::string &name) : fd(-1) {
+        if (Daemon::Active()) {
+            /* The claim lives for the connection, the way it lives for the
+             * kernel's open fd; closing the connection releases it. */
+            connection = std::make_unique<Daemon::Connection>();
+            try {
+                connection->Claim(name);
+            } catch (...) {
+                connection.reset();
+                throw;
+            }
+            return;
+        }
+        fd = open(DevicePath, O_RDWR | O_CLOEXEC);
         if (fd < 0) {
             int error = errno;
             throw Refused(std::string("cannot open ") + DevicePath + ": " + std::strerror(error), error);
@@ -723,7 +1039,9 @@ namespace Profiles {
     }
 
     GameClaim::~GameClaim() {
-        close(fd);
+        connection.reset();
+        if (fd >= 0)
+            close(fd);
     }
 }
 
@@ -1266,7 +1584,7 @@ namespace Profiles {
 }
 
 namespace Profiles {
-    TouchpadCurve SampleTouchpadCurve(const Parameters &profile, double resolution) {
+    TouchpadCurve SampleCurve(const Parameters &profile, double resolution) {
         std::vector<std::string> unsupported;
         auto need = [&](bool supported, const char *what) {
             if (!supported)
@@ -1384,7 +1702,7 @@ namespace Profiles {
 
     void SetTouchpadCurve(const std::string &event, const TouchpadCurve &curve) {
         if (!KWinTakesTouchpadCurves(event))
-            throw Refused("this KWin cannot take touchpad curves yet; it needs custom acceleration profiles "
+            throw Refused("this KWin cannot take these curves yet; it needs custom acceleration profiles "
                           "(KWin merge request 6937)");
         std::string path = "/org/kde/KWin/InputDevice/" + event;
         if (DriverHelper::RunProgram({"busctl", "--user", "set-property", "org.kde.KWin", path, "org.kde.KWin.InputDevice",

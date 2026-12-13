@@ -2847,7 +2847,7 @@ bool Tests::TestProfileFiles() {
         Parameters flat;
         flat.accelMode = AccelMode_Current;
         flat.sens = 1;
-        Profiles::TouchpadCurve unaccelerated = Profiles::SampleTouchpadCurve(flat, resolution);
+        Profiles::TouchpadCurve unaccelerated = Profiles::SampleCurve(flat, resolution);
         bool proportional = unaccelerated.points.size() == Profiles::TouchpadCurvePoints && unaccelerated.step > 0;
         for (std::size_t i = 0; proportional && i < unaccelerated.points.size(); i++) {
             double speed = unaccelerated.step * static_cast<double>(i);
@@ -2860,7 +2860,7 @@ bool Tests::TestProfileFiles() {
         rising.accel = 0.05f;
         rising.useSmoothing = false;
         rising.sens = 1;
-        Profiles::TouchpadCurve accelerated = Profiles::SampleTouchpadCurve(rising, resolution);
+        Profiles::TouchpadCurve accelerated = Profiles::SampleCurve(rising, resolution);
         bool gains = accelerated.points[0] == 0;
         for (std::size_t i = 2; gains && i < accelerated.points.size(); i++)
             gains &= accelerated.points[i] / static_cast<double>(i) > accelerated.points[i - 1] / static_cast<double>(i - 1);
@@ -2871,7 +2871,7 @@ bool Tests::TestProfileFiles() {
         Parameters capped = rising;
         capped.sens = 2;
         capped.outCap = 1.5f;
-        Profiles::TouchpadCurve held = Profiles::SampleTouchpadCurve(capped, resolution);
+        Profiles::TouchpadCurve held = Profiles::SampleCurve(capped, resolution);
         supervisor.Validate(std::fabs(held.points[63] / (held.step * 63 * 296.8 / dpi) - 1.5) < 1e-6);
         std::string text = Profiles::TouchpadCurveText(unaccelerated);
         supervisor.Validate(text.rfind(DriverHelper::FormatDriverNumber(unaccelerated.step) + ":0,", 0) == 0 &&
@@ -2879,9 +2879,9 @@ bool Tests::TestProfileFiles() {
         Parameters directional = rising;
         directional.byComponent = true;
         directional.axisSnap = 10;
-        supervisor.Validate(edit_refused([&] { Profiles::SampleTouchpadCurve(directional, resolution); },
+        supervisor.Validate(edit_refused([&] { Profiles::SampleCurve(directional, resolution); },
                                          "by-component curves, angle snapping"));
-        supervisor.Validate(edit_refused([&] { Profiles::SampleTouchpadCurve(rising, 0); }, "resolution is unknown"));
+        supervisor.Validate(edit_refused([&] { Profiles::SampleCurve(rising, 0); }, "resolution is unknown"));
         std::istringstream recorded("05ac:0343 39\n046D:C539 12.5\n");
         std::map<std::string, double> resolutions = Profiles::ReadTouchpadResolutions(recorded);
         supervisor.Validate(resolutions.size() == 2 && resolutions.at("05ac:0343") == 39 && resolutions.at("046d:c539") == 12.5);

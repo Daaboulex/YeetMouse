@@ -2,6 +2,8 @@
 #include <fstream>
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
+#include <cstdlib>
 #include <optional>
 #include <vector>
 #include <csignal>
@@ -519,12 +521,69 @@ static int TouchpadCurve(const std::string &id, const std::string &profile) {
         if (!resolution)
             throw Profiles::Refused(id + "'s resolution is not recorded yet: run yeetmousectl touchpads --record as root");
         Profiles::SetTouchpadCurve(touchpad->event,
-                                   Profiles::SampleTouchpadCurve(Profiles::LoadProfileFile(Profiles::Root, profile),
-                                                                 *resolution));
+                                   Profiles::SampleCurve(Profiles::LoadProfileFile(Profiles::Root, profile),
+                                                         *resolution));
     } catch (const Profiles::Refused &refused) {
         return Failed(refused);
     }
     std::cout << id << " now follows " << profile << "'s curve through KWin." << std::endl;
+    return 0;
+}
+
+/* The libinput 64-point export: a profile as the one speed function
+ * libinput and KWin take, for systems where the daemon's virtual devices
+ * are blocked (anti-cheats, locked-down kernels). Without --set it prints
+ * the curve; with --set it hands it to KWin for a connected mouse. */
+static int ExportLibinput(const std::vector<std::string> &args) {
+    std::optional<std::string> profile, set_id;
+    std::optional<double> resolution;
+
+    for (std::size_t i = 0; i < args.size(); i++) {
+        const std::string &arg = args[i];
+
+        if (arg == "--profile" && i + 1 < args.size()) {
+            profile = args[++i];
+        } else if (arg == "--resolution" && i + 1 < args.size()) {
+            char *end = nullptr;
+            double value = std::strtod(args[++i].c_str(), &end);
+
+            if (!end || *end != '\0' || !std::isfinite(value) || !(value > 0)) {
+                std::cerr << "yeetmousectl: --resolution wants units per millimetre such as 39.37\n";
+                return 2;
+            }
+            resolution = value;
+        } else if (arg == "--set" && i + 1 < args.size()) {
+            set_id = args[++i];
+        } else {
+            std::cerr << "yeetmousectl: export-libinput does not understand " << arg << "\n";
+            return 2;
+        }
+    }
+
+    try {
+        Parameters params = profile ? Profiles::LoadProfileFile(Profiles::Root, *profile)
+                                    : Profiles::LoadDefaultFile(Profiles::DefaultPath);
+        Profiles::TouchpadCurve curve =
+            Profiles::SampleCurve(params, resolution.value_or(Profiles::LibinputDefaultResolution));
+        if (!set_id) {
+            std::cout << Profiles::TouchpadCurveText(curve) << "\n";
+            return 0;
+        }
+        uint16_t vendor = 0, product = 0;
+
+        Profiles::ParseDeviceId(*set_id, vendor, product);
+        std::vector<Profiles::ConnectedMouse> mice = Profiles::ConnectedMice();
+        auto mouse = std::find_if(mice.begin(), mice.end(), [&](const Profiles::ConnectedMouse &candidate) {
+            return !candidate.touchpad && candidate.vendor == vendor && candidate.product == product;
+        });
+        if (mouse == mice.end())
+            throw Profiles::Refused(*set_id + " is not a connected mouse");
+        Profiles::SetTouchpadCurve(mouse->event, curve);
+        std::cout << *set_id << " now follows " << (profile ? "\"" + *profile + "\"" : "the default config")
+                  << "'s curve through KWin.\n";
+    } catch (const Profiles::Refused &refused) {
+        return Failed(refused);
+    }
     return 0;
 }
 
@@ -567,6 +626,7 @@ int main(int argc, char **argv) {
                 "  yeetmousectl device list | set <vendor:product> <profile|disabled> [key=value...] | remove <vendor:product>\n"
                 "  yeetmousectl touchpads [--record]\n"
                 "  yeetmousectl touchpad <vendor:product> <profile|--kwin-adaptive|--kwin-flat>\n"
+                "  yeetmousectl export-libinput [--profile <name>] [--resolution <units/mm>] [--set <vendor:product>]\n"
                 "  yeetmousectl run <profile> -- <command> [args...]\n";
 
         return 0;
@@ -650,6 +710,9 @@ int main(int argc, char **argv) {
 
     if (cmd == "touchpad" && argc == 4)
         return TouchpadCurve(argv[2], argv[3]);
+
+    if (cmd == "export-libinput")
+        return ExportLibinput(std::vector<std::string>(argv + 2, argv + argc));
 
     if (cmd == "profile") {
         const std::string sub = argc >= 3 ? argv[2] : "";

@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "ConfigHelper.h"
 #include "fonts.h"
 #include <cstdio>
 #define GL_SILENCE_DEPRECATION
@@ -117,6 +118,7 @@ int GUI::Setup(int (*OnGui)())
         return 1;
 
     MainOnGui = OnGui;
+    ConfigHelper::PumpDialogEvents = &glfwPollEvents;
         
     // Decide GL+GLSL versions
 #if defined(IMGUI_IMPL_OPENGL_ES2)
@@ -148,13 +150,21 @@ int GUI::Setup(int (*OnGui)())
     glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "yeetmouse");
 
     // Create window with graphics context
-    window = glfwCreateWindow(1280, 720, "Yeet Mouse", nullptr, nullptr);
-    if (window == nullptr)
+    window = glfwCreateWindow(1280, 720, "YeetMouse", nullptr, nullptr);
+    if (window == nullptr) {
+        glfwTerminate();
         return 1;
+    }
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1); // Enable 'vsync'
 
-    glfwSetWindowSizeLimits(window, 960, 480, GLFW_DONT_CARE, GLFW_DONT_CARE);
+    // Keep the minimum window size a constant physical size across fractional
+    // scaling: at 200% a 960x480 logical minimum would be 1920x960 physical
+    // and could exceed the panel, making the window effectively stuck.
+    float scale_x = 1.0f, scale_y = 1.0f;
+    glfwGetWindowContentScale(window, &scale_x, &scale_y);
+    glfwSetWindowSizeLimits(window, (int) (960 / scale_x + 0.5f), (int) (480 / scale_y + 0.5f), GLFW_DONT_CARE,
+                            GLFW_DONT_CARE);
 
     // Setup Dear ImGui context
     IMGUI_CHECKVERSION();
@@ -177,23 +187,19 @@ int GUI::Setup(int (*OnGui)())
     auto& style = ImGui::GetStyle();
     style.SeparatorTextPadding.y = 6;
     style.SeparatorTextAlign = {0.5, 0.5};
-    style.ChildRounding = 8;
-    style.WindowRounding = 8;
-    style.FrameRounding = 4;
-    style.GrabRounding = 4;
 
     SetupImGuiStyle();
 
     ImFontConfig config;
     config.OversampleH = 2;
     config.OversampleV = 2;
+    // Snap glyph edges to physical pixels: with a fractional Plasma scale the
+    // oversampled atlas is upscaled by a non-integer factor, and snapping is
+    // what keeps the text from going soft.
+    config.PixelSnapH = true;
 
-    //static const ImWchar icons_ranges[] = { 0x01, 0x17D, 0 };
-    //config.PixelSnapH = true;
     auto base_font = io.Fonts->AddFontFromMemoryCompressedBase85TTF(ConsoleFontM_compressed_data_base85, 16 * 1.2f, &config);
     base_font->Scale = 1 / 1.2f;
-
-    io.Fonts->Build();
 
     return 0;
 }

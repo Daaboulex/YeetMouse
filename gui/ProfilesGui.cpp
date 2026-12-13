@@ -82,6 +82,19 @@ namespace ProfilesGui {
         }
 
         const char *ShortProblem() {
+            if (Profiles::Daemon::Active()) {
+                switch (view.problem_code) {
+                    case ECONNREFUSED:
+                    case ENOENT:
+                        return "yeetmoused is not running";
+                    case EACCES:
+                        return "Cannot reach yeetmoused";
+                    case EPROTO:
+                        return "yeetmoused and these tools disagree";
+                    default:
+                        return "yeetmoused unreadable";
+                }
+            }
             switch (view.problem_code) {
                 case EPROTO:
                     return "Reboot to load the new driver";
@@ -341,8 +354,12 @@ namespace ProfilesGui {
         void MakeLive(const Parameters &params) {
             if (EditingDefault()) {
                 Parameters copy = params;
-                if (!copy.SaveAll())
-                    throw Profiles::Refused(DefaultRefusalReason());
+                if (!copy.SaveAll()) {
+                    /* The daemon's refusal names the offending value; the
+                     * kernel module's sysfs writes only fail silently. */
+                    auto problem = Profiles::Daemon::ConsumeProblem();
+                    throw Profiles::Refused(problem ? *problem : DefaultRefusalReason());
+                }
             } else {
                 Profiles::DriverLoad(editing_profile, params);
             }
@@ -453,7 +470,7 @@ namespace ProfilesGui {
                         if (ImGui::MenuItem((name + " curve").c_str())) {
                             try {
                                 Profiles::SetTouchpadCurve(mouse.event,
-                                                           Profiles::SampleTouchpadCurve(params, *resolution));
+                                                           Profiles::SampleCurve(params, *resolution));
                             } catch (const Profiles::Refused &refused) {
                                 Message(refused.what());
                             }
@@ -638,8 +655,20 @@ namespace ProfilesGui {
 
     void StatusBar(const std::string &edit_problem) {
         ImGui::AlignTextToFramePadding();
-        auto item = [](const ImVec4 &color, const char *text, const std::string &tip) {
-            ImGui::TextColored(color, "%s", text);
+        /* The window has no scrollbar, so text that cannot fit is elided
+         * instead of clipped: the full sentence stays in the tooltip. */
+        auto item = [](const ImVec4 &color, const std::string &text, const std::string &tip) {
+            float avail = ImGui::GetContentRegionAvail().x - 24;
+            std::string shown = text;
+
+            if (avail > 40 && ImGui::CalcTextSize(text.c_str()).x > avail) {
+                std::size_t keep = text.size();
+
+                while (keep > 1 && ImGui::CalcTextSize((text.substr(0, keep) + "…").c_str()).x > avail)
+                    keep--;
+                shown = text.substr(0, keep) + "…";
+            }
+            ImGui::TextColored(color, "%s", shown.c_str());
             WrappedTooltip(tip);
             ImGui::SameLine(0, 24);
         };
@@ -648,14 +677,14 @@ namespace ProfilesGui {
         } else {
             item(Good, "Driver live", "The driver is loaded and reports its settings");
             if (!view.status->claims.empty())
-                item(Notice, ("Game running: " + view.status->claims.back()).c_str(),
+                item(Notice, "Game running: " + view.status->claims.back(),
                      "Its profile drives every mouse until the game exits");
             if (view.status->defaultRefused)
                 item(Warning, "Default not applied",
                      *view.status->defaultRefused + "; the previous default is still in use");
         }
         if (!edit_problem.empty())
-            item(Warning, edit_problem.c_str(), "Apply and Save stay off until this is fixed");
+            item(Warning, edit_problem, "Apply and Save stay off until this is fixed");
         ImGui::NewLine();
     }
 

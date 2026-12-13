@@ -6,12 +6,14 @@
 #include <cerrno>
 #include <climits>
 #include <fcntl.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
 namespace ConfigHelper {
+    void (*PumpDialogEvents)();
     std::optional<std::string> ChooseFile(const std::string &title, bool save) {
         int output[2];
         if (pipe(output) != 0)
@@ -44,9 +46,27 @@ namespace ConfigHelper {
 
         std::string path;
         char buffer[512];
-        ssize_t got;
-        while ((got = read(output[0], buffer, sizeof(buffer))) > 0)
-            path.append(buffer, static_cast<std::size_t>(got));
+        /* Keep the window pumped while the dialog is up: a surface nobody
+         * polls is flagged as not responding, on Wayland most of all. The
+         * pipe closing is the dialog's end; a poll timeout just gives the
+         * event loop another turn. */
+        for (;;) {
+            struct pollfd wait = {output[0], POLLIN, 0};
+            int ready = poll(&wait, 1, 50);
+
+            if (ready < 0 && errno != EINTR)
+                break;
+            if (wait.revents & POLLIN) {
+                ssize_t got = read(output[0], buffer, sizeof(buffer));
+
+                if (got > 0)
+                    path.append(buffer, static_cast<std::size_t>(got));
+                else if (got == 0)
+                    break;
+            }
+            if (PumpDialogEvents)
+                PumpDialogEvents();
+        }
         close(output[0]);
         int status = 0;
         while (waitpid(zenity, &status, 0) < 0 && errno == EINTR)

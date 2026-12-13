@@ -24,11 +24,6 @@
 struct Parameters;
 
 namespace DriverHelper {
-    bool GetParameterF(const std::string &param_name, float &value);
-    bool GetParameterI(const std::string &param_name, int &value);
-    bool GetParameterB(const std::string &param_name, bool &value);
-    bool GetParameterS(const std::string &param_name, std::string &value);
-
     bool SaveParameters();
 
     int RunProgram(const std::vector<std::string> &args);

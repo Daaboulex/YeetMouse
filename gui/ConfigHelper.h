@@ -8,6 +8,11 @@
 #include "DriverHelper.h"
 
 namespace ConfigHelper {
+    /* Installed by the GUI: pumps its event loop while a file dialog is up,
+     * so the window keeps responding. Tools without a window leave it null
+     * and the dialog blocks as before. */
+    extern void (*PumpDialogEvents)();
+
     std::optional<std::string> ChooseFile(const std::string &title, bool save);
 
     std::string ExportPlainText(Parameters params, bool save_to_file);

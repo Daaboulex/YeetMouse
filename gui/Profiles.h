@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <istream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -19,6 +20,53 @@ namespace Profiles {
     inline const char *const Disabled = "disabled";
     inline const char *const DefaultFile = "default.conf";
     inline const std::filesystem::path DefaultPath = Root / DefaultFile;
+
+    /* yeetmoused, the userspace daemon, owns the live configuration when its
+     * socket is there; the kernel module's sysfs parameters and
+     * /dev/yeetmouse are the fallback. The socket is looked for in
+     * YEETMOUSE_SOCKET, then $XDG_RUNTIME_DIR/yeetmouse.sock, then
+     * /run/yeetmouse.sock. */
+    namespace Daemon {
+        class Connection;
+
+        /* True when a yeetmoused socket is there to talk to. */
+        bool Active();
+
+        /* One connection to yeetmoused. Claims live for the connection's
+         * lifetime, the way the kernel's claims live for an open fd. */
+        class Connection {
+        public:
+            Connection();
+            ~Connection();
+
+            Connection(const Connection &) = delete;
+            Connection &operator=(const Connection &) = delete;
+
+            void Claim(const std::string &name);
+
+            /* Sends one request; returns the reply's status (0 or a negative
+             * errno) and fills the reply payload. Throws Refused when the
+             * connection itself fails. */
+            int Request(__u32 command, const void *payload, std::size_t length, std::string &reply);
+
+        private:
+            int fd;
+        };
+
+        /* The operations below use a shared connection that reconnects when
+         * the daemon restarted, and throw Refused when it cannot be reached.
+         * A refused call's reason is kept for ConsumeProblem(). */
+        std::string Status();
+        void LoadProfile(const yeetmouse_profile_args &args);
+        void DropProfile(const std::string &name);
+        void SetDevices(const yeetmouse_devices_args &args);
+        std::map<std::string, std::string> GetParams();
+        void SetParam(const std::string &name, const std::string &value);
+        void Apply();
+
+        /* The reason the last refused call gave, once. */
+        std::optional<std::string> ConsumeProblem();
+    }
 
     struct Refused : std::runtime_error {
         explicit Refused(const std::string &what, int code = 0) : std::runtime_error(what), code(code) {}
@@ -209,13 +257,21 @@ namespace Profiles {
     inline constexpr double TouchpadCurveTopSpeed = 100;
     inline constexpr double LibinputFlatTouchpadSlowdown = 0.2968;
     inline constexpr double LibinputCurveLimit = 10000;
+    /* The resolution a libinput curve is sampled at when nothing says
+     * otherwise: 1000 DPI, the output DPI Raw Accel itself defaults to. */
+    inline constexpr double LibinputDefaultResolution = 1000.0 / 25.4;
 
     struct TouchpadCurve {
         double step = 0;
         std::vector<double> points;
     };
 
-    TouchpadCurve SampleTouchpadCurve(const Parameters &profile, double resolution);
+    /* Samples a profile as the one speed function libinput takes: 64 points
+     * from rest to TouchpadCurveTopSpeed counts/ms. The touchpad path feeds
+     * these to KWin; yeetmousectl export-libinput hands them to games and
+     * anti-cheats that block virtual uinput devices. `resolution` is the
+     * device's resolution in units per millimetre. */
+    TouchpadCurve SampleCurve(const Parameters &profile, double resolution);
 
     std::string TouchpadCurveText(const TouchpadCurve &curve);
 
@@ -243,6 +299,7 @@ namespace Profiles {
 
     private:
         int fd;
+        std::unique_ptr<Daemon::Connection> connection;
     };
 }
 

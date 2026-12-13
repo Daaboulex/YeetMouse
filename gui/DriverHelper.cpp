@@ -1,5 +1,6 @@
 #include "DriverHelper.h"
 #include "FixedPoint.h"
+#include "Profiles.h"
 #include <fstream>
 #include <filesystem>
 #include <iomanip>
@@ -11,6 +12,7 @@
 #include <iterator>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <map>
 #include <set>
 #include <fcntl.h>
 #include <spawn.h>
@@ -22,49 +24,100 @@
 #include <ImGui/imgui_internal.h>
 #include <ImGui/implot.h>
 
-template<typename Ty>
-static bool GetParameterTy(const std::string &param_name, Ty &value) {
-    try {
-        using namespace std;
-        ifstream file(YEETMOUSE_PARAMS_DIR + param_name);
-        return file.is_open() && static_cast<bool>(file >> value);
-    } catch (std::exception &ex) {
-        fprintf(stderr, "Error when reading parameter %s (%s)\n", param_name.c_str(), ex.what());
-        return false;
-    }
-}
+/* Both backends expose every parameter as text: the kernel's sysfs files
+ * hold the string a client wrote, and yeetmoused stages the same strings
+ * until they are applied. Reading and writing happen here, once, over
+ * whichever source or backend is live. */
+namespace {
+    struct ParamSource {
+        virtual ~ParamSource() = default;
 
-static bool GetParameterTy(const std::string &param_name, std::string &value) {
-    try {
-        using namespace std;
-        ifstream file(YEETMOUSE_PARAMS_DIR + param_name);
+        virtual bool Read(const std::string &name, std::string &text) = 0;
+    };
 
-        if (file.bad() || file.fail())
+    struct SysfsSource : ParamSource {
+        bool Read(const std::string &name, std::string &text) override {
+            std::ifstream file(YEETMOUSE_PARAMS_DIR + name);
+
+            if (!file.is_open())
+                return false;
+            std::stringstream ss;
+
+            ss << file.rdbuf();
+            text = ss.str();
+            return true;
+        }
+    };
+
+    struct DaemonSource : ParamSource {
+        const std::map<std::string, std::string> &values;
+
+        explicit DaemonSource(const std::map<std::string, std::string> &values) : values(values) {}
+
+        bool Read(const std::string &name, std::string &text) override {
+            auto found = values.find(name);
+
+            if (found == values.end())
+                return false;
+            text = found->second;
+            return true;
+        }
+    };
+
+    bool GetFloat(ParamSource &source, const std::string &name, float &value) {
+        std::string text;
+
+        if (!source.Read(name, text))
             return false;
+        std::istringstream stream(text);
 
-        std::stringstream ss;
-        ss << file.rdbuf();
-        value = ss.str();
-        file.close();
-        return true;
-    } catch (std::exception &ex) {
-        fprintf(stderr, "Error when reading parameter %s (%s)\n", param_name.c_str(), ex.what());
-        return false;
+        return static_cast<bool>(stream >> value);
     }
-}
+
+    bool GetInt(ParamSource &source, const std::string &name, int &value) {
+        std::string text;
+
+        if (!source.Read(name, text))
+            return false;
+        std::istringstream stream(text);
+
+        return static_cast<bool>(stream >> value);
+    }
+
+    bool GetBool(ParamSource &source, const std::string &name, bool &value) {
+        int temp = 0;
+        bool res = GetInt(source, name, temp);
+
+        value = temp == 1;
+        return res;
+    }
+
+    bool ParseParameters(ParamSource &source, Parameters &params, char *lutUserData);
+} // namespace
 
 template<typename Ty>
 bool SetParameterTy(const std::string &param_name, Ty value) {
+    std::ostringstream text;
+
+    if constexpr (std::is_floating_point_v<Ty>)
+        text << std::fixed << std::setprecision(DRIVER_DECIMALS);
+    text << value;
+    std::string written = text.str();
+
+    if (Profiles::Daemon::Active()) {
+        try {
+            Profiles::Daemon::SetParam(param_name, written);
+            return true;
+        } catch (const Profiles::Refused &) {
+            return false; /* the reason stays for Daemon::ConsumeProblem() */
+        }
+    }
     try {
-        using namespace std;
-        ofstream file(YEETMOUSE_PARAMS_DIR + param_name);
+        std::ofstream file(YEETMOUSE_PARAMS_DIR + param_name);
 
         if (!file.is_open() || file.fail())
             return false;
-
-        if constexpr (std::is_floating_point_v<Ty>)
-            file << std::fixed << std::setprecision(DRIVER_DECIMALS);
-        file << value;
+        file << written;
         file.close();
         return !file.fail();
     } catch (std::exception &ex) {
@@ -74,26 +127,15 @@ bool SetParameterTy(const std::string &param_name, Ty value) {
 }
 
 namespace DriverHelper {
-    bool GetParameterF(const std::string &param_name, float &value) {
-        return GetParameterTy(param_name, value);
-    }
-
-    bool GetParameterI(const std::string &param_name, int &value) {
-        return GetParameterTy(param_name, value);
-    }
-
-    bool GetParameterB(const std::string &param_name, bool &value) {
-        int temp = 0;
-        bool res = GetParameterTy(param_name, temp);
-        value = temp == 1;
-        return res;
-    }
-
-    bool GetParameterS(const std::string &param_name, std::string &value) {
-        return GetParameterTy(param_name, value);
-    }
-
     bool SaveParameters() {
+        if (Profiles::Daemon::Active()) {
+            try {
+                Profiles::Daemon::Apply();
+                return true;
+            } catch (const Profiles::Refused &) {
+                return false; /* the reason stays for Daemon::ConsumeProblem() */
+            }
+        }
         return SetParameterTy("update", 1);
     }
 
@@ -243,82 +285,102 @@ namespace DriverHelper {
     }
 
     bool ParseAllParameters(Parameters &params, char *lutUserData) {
+        if (Profiles::Daemon::Active()) {
+            try {
+                auto values = Profiles::Daemon::GetParams();
+                DaemonSource source{values};
+
+                return ParseParameters(source, params, lutUserData);
+            } catch (const Profiles::Refused &refused) {
+                fprintf(stderr, "cannot read the parameters from yeetmoused: %s\n", refused.what());
+                return false;
+            }
+        }
+        SysfsSource source;
+
+        return ParseParameters(source, params, lutUserData);
+    }
+
+} // DriverHelper
+
+namespace {
+    bool ParseParameters(ParamSource &source, Parameters &params, char *lutUserData) {
         bool res = true;
-        
-        res &= GetParameterF("Sensitivity", params.sens);
-        res &= GetParameterF("RatioYX", params.ratioYX);
-        res &= GetParameterF("OutputCap", params.outCap);
-        res &= GetParameterF("InputCap", params.inCap);
-        res &= GetParameterF("Offset", params.offset);
-        res &= GetParameterF("Acceleration", params.accel);
-        res &= GetParameterF("Exponent", params.exponent);
-        res &= GetParameterF("Midpoint", params.midpoint);
-        res &= GetParameterF("Motivity", params.motivity);
-        res &= GetParameterF("PreScale", params.preScale);
+
+        res &= GetFloat(source, "Sensitivity", params.sens);
+        res &= GetFloat(source, "RatioYX", params.ratioYX);
+        res &= GetFloat(source, "OutputCap", params.outCap);
+        res &= GetFloat(source, "InputCap", params.inCap);
+        res &= GetFloat(source, "Offset", params.offset);
+        res &= GetFloat(source, "Acceleration", params.accel);
+        res &= GetFloat(source, "Exponent", params.exponent);
+        res &= GetFloat(source, "Midpoint", params.midpoint);
+        res &= GetFloat(source, "Motivity", params.motivity);
+        res &= GetFloat(source, "PreScale", params.preScale);
         int accelMode{};
-        res &= GetParameterI("AccelerationMode", accelMode);
+        res &= GetInt(source, "AccelerationMode", accelMode);
         params.accelMode = static_cast<AccelMode>(accelMode);
-        res &= GetParameterB("UseSmoothing", params.useSmoothing);
-        res &= GetParameterI("LutSize", params.lutSize);
-        res &= GetParameterF("RotationAngle", params.rotation);
+        res &= GetBool(source, "UseSmoothing", params.useSmoothing);
+        res &= GetInt(source, "LutSize", params.lutSize);
+        res &= GetFloat(source, "RotationAngle", params.rotation);
         params.rotation /= DEG2RAD;
-        res &= GetParameterF("AngleSnap_Threshold", params.asThreshold);
+        res &= GetFloat(source, "AngleSnap_Threshold", params.asThreshold);
         params.asThreshold /= DEG2RAD;
-        res &= GetParameterF("AngleSnap_Angle", params.asAngle);
+        res &= GetFloat(source, "AngleSnap_Angle", params.asAngle);
         params.asAngle /= DEG2RAD;
-        res &= GetParameterF("MinTime", params.minTime);
-        res &= GetParameterF("MaxTime", params.maxTime);
-        res &= GetParameterB("FixedTime", params.fixedTime);
-        res &= GetParameterB("TruncateCarry", params.truncateCarry);
-        res &= GetParameterB("ClockOnAnyReport", params.clockOnAnyReport);
-        res &= GetParameterB("ExactMath", params.exactMath);
-        res &= GetParameterF("LpNorm", params.lpNorm);
-        res &= GetParameterF("DomainX", params.domainX);
-        res &= GetParameterF("DomainY", params.domainY);
-        res &= GetParameterF("RangeX", params.rangeX);
-        res &= GetParameterF("RangeY", params.rangeY);
-        res &= GetParameterB("ByComponent", params.byComponent);
-        res &= GetParameterF("InputSmoothHalfLife", params.inputSmoothHalfLife);
-        res &= GetParameterF("ScaleSmoothHalfLife", params.scaleSmoothHalfLife);
-        res &= GetParameterF("OutputSmoothHalfLife", params.outputSmoothHalfLife);
-        res &= GetParameterF("AxisSnap", params.axisSnap);
+        res &= GetFloat(source, "MinTime", params.minTime);
+        res &= GetFloat(source, "MaxTime", params.maxTime);
+        res &= GetBool(source, "FixedTime", params.fixedTime);
+        res &= GetBool(source, "TruncateCarry", params.truncateCarry);
+        res &= GetBool(source, "ClockOnAnyReport", params.clockOnAnyReport);
+        res &= GetBool(source, "ExactMath", params.exactMath);
+        res &= GetFloat(source, "LpNorm", params.lpNorm);
+        res &= GetFloat(source, "DomainX", params.domainX);
+        res &= GetFloat(source, "DomainY", params.domainY);
+        res &= GetFloat(source, "RangeX", params.rangeX);
+        res &= GetFloat(source, "RangeY", params.rangeY);
+        res &= GetBool(source, "ByComponent", params.byComponent);
+        res &= GetFloat(source, "InputSmoothHalfLife", params.inputSmoothHalfLife);
+        res &= GetFloat(source, "ScaleSmoothHalfLife", params.scaleSmoothHalfLife);
+        res &= GetFloat(source, "OutputSmoothHalfLife", params.outputSmoothHalfLife);
+        res &= GetFloat(source, "AxisSnap", params.axisSnap);
         params.axisSnap /= DEG2RAD;
-        res &= GetParameterF("SpeedClamp", params.speedClamp);
-        res &= GetParameterF("RatioLR", params.ratioLR);
-        res &= GetParameterF("RatioUD", params.ratioUD);
+        res &= GetFloat(source, "SpeedClamp", params.speedClamp);
+        res &= GetFloat(source, "RatioLR", params.ratioLR);
+        res &= GetFloat(source, "RatioUD", params.ratioUD);
         {
             CurveParameters &y = params.yCurve;
             int modeY{};
-            res &= GetParameterI("AccelerationModeY", modeY);
+            res &= GetInt(source, "AccelerationModeY", modeY);
             y.accelMode = static_cast<AccelMode>(modeY);
-            res &= GetParameterF("AccelerationY", y.accel);
-            res &= GetParameterF("ExponentY", y.exponent);
-            res &= GetParameterF("MidpointY", y.midpoint);
-            res &= GetParameterF("MotivityY", y.motivity);
-            res &= GetParameterB("UseSmoothingY", y.useSmoothing);
-            res &= GetParameterF("InputOffsetY", y.inputOffset);
-            res &= GetParameterF("LegacyCapY", y.legacyCap);
-            res &= GetParameterB("LutVelocityY", y.lutVelocity);
-            res &= GetParameterI("LutSizeY", y.lutSize);
+            res &= GetFloat(source, "AccelerationY", y.accel);
+            res &= GetFloat(source, "ExponentY", y.exponent);
+            res &= GetFloat(source, "MidpointY", y.midpoint);
+            res &= GetFloat(source, "MotivityY", y.motivity);
+            res &= GetBool(source, "UseSmoothingY", y.useSmoothing);
+            res &= GetFloat(source, "InputOffsetY", y.inputOffset);
+            res &= GetFloat(source, "LegacyCapY", y.legacyCap);
+            res &= GetBool(source, "LutVelocityY", y.lutVelocity);
+            res &= GetInt(source, "LutSizeY", y.lutSize);
             std::string lutFirstY, lutSecondY;
-            res &= GetParameterS("LutDataBufY", lutFirstY);
-            if (GetParameterS("LutDataBufY2", lutSecondY))
+            res &= source.Read("LutDataBufY", lutFirstY);
+            if (source.Read("LutDataBufY2", lutSecondY))
                 lutFirstY += lutSecondY;
-            ParseDriverLutData(lutFirstY.c_str(), y.lutDataX, y.lutDataY);
+            DriverHelper::ParseDriverLutData(lutFirstY.c_str(), y.lutDataX, y.lutDataY);
         }
-        res &= GetParameterF("InputOffset", params.inputOffset);
-        res &= GetParameterF("LegacyCap", params.legacyCap);
-        res &= GetParameterB("LutVelocity", params.lutVelocity);
+        res &= GetFloat(source, "InputOffset", params.inputOffset);
+        res &= GetFloat(source, "LegacyCap", params.legacyCap);
+        res &= GetBool(source, "LutVelocity", params.lutVelocity);
         std::string Lut_dataBuf, lutDataSecond;
-        res &= GetParameterS("LutDataBuf", Lut_dataBuf);
-        if (GetParameterS("LutDataBuf2", lutDataSecond))
+        res &= source.Read("LutDataBuf", Lut_dataBuf);
+        if (source.Read("LutDataBuf2", lutDataSecond))
             Lut_dataBuf += lutDataSecond;
         lutUserData[Lut_dataBuf.copy(lutUserData, MAX_LUT_TEXT_LEN - 1, 0)] = '\0';
-        ParseDriverLutData(Lut_dataBuf.c_str(), params.lutDataX, params.lutDataY);
+        DriverHelper::ParseDriverLutData(Lut_dataBuf.c_str(), params.lutDataX, params.lutDataY);
 
         // Load custom curve data
         Lut_dataBuf.clear();
-        if (res &= GetParameterS("_CustomCurveDataAggregate", Lut_dataBuf)) {
+        if (res &= source.Read("_CustomCurveDataAggregate", Lut_dataBuf)) {
             CustomCurve dummy_curve;
             if (!dummy_curve.ImportCustomCurve(Lut_dataBuf) && params.accelMode == AccelMode_CustomCurve) {
                 fprintf(stderr, "Could not load custom curve data\n");
@@ -334,8 +396,7 @@ namespace DriverHelper {
 
         return res;
     }
-
-} // DriverHelper
+} // namespace
 
 namespace DriverHelper {
     CurveParameters HorizontalCurve(const Parameters &params) {

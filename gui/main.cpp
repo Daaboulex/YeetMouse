@@ -446,6 +446,7 @@ static int OnGui() {
                 }
                 ImGui::SetItemTooltip("Load the points above");
                 break;
+            }
             case AccelMode_CustomCurve: {
                 if (ImGui::Button("Smooth Curve", {-1, 0})) {
                     params[selected_mode].customCurve.SmoothBezier();
@@ -540,7 +541,6 @@ static int OnGui() {
                 }
 
                 break;
-            }
             }
             default: {
                 break;
@@ -646,9 +646,29 @@ static int OnGui() {
                                                   functions[selected_mode].EvaluateFuncWithGlobalParameters(
                                                       recent_mouse_top_speed));
 
-    ImPlot::SetNextAxesLimits(0, PLOT_X_RANGE, 0, 4);
+    /* The Y limit follows the data: a curve whose output ratio passes 4 used
+     * to be clipped, and the fixed limit then fought ImPlot's auto-fit. */
+    float plot_ymax = 4.0f;
+    for (int i = 0; i < PLOT_POINTS; i++) {
+        plot_ymax = std::max(plot_ymax, functions[selected_mode].values[i]);
+        if (params[selected_mode].useAnisotropy)
+            plot_ymax = std::max(plot_ymax, functions[selected_mode].values_y[i]);
+        if (live_known)
+            plot_ymax = std::max(plot_ymax, functions[0].values[i]);
+        if (hovered_mode != -1 && hovered_mode != selected_mode)
+            plot_ymax = std::max(plot_ymax, functions[hovered_mode].values[i]);
+    }
+
+    /* Room for the bottom button row: one row of 1.2x-scaled buttons with
+     * the padding EndButtons pushes, its child frame and border. Deriving
+     * it from the style keeps the plot from overlapping the buttons when
+     * the font or the padding changes. */
+    const float button_row_height =
+        ImGui::GetFrameHeight() * 1.2f + 20.0f + 2 * ImGui::GetStyle().WindowPadding.y + 8.0f;
+
+    ImPlot::SetNextAxesLimits(0, PLOT_X_RANGE, 0, plot_ymax);
     /* ---------------------------- FUNCTION PLOT ---------------------------- */
-    if (ImPlot::BeginPlot("Function Plot [Input / Output]", {-1, avail.y - 70 - status_height})) {
+    if (ImPlot::BeginPlot("Function Plot [Input / Output]", {-1, avail.y - button_row_height - status_height})) {
         ImPlot::SetupAxis(ImAxis_X1, "Input Speed [counts / ms]");
         ImPlot::SetupAxis(ImAxis_Y1, "Output / Input Speed Ratio");
 
@@ -733,7 +753,9 @@ static int OnGui() {
                     auto old_cursor_pos = ImGui::GetCursorPos();
                     ImVec2 pos = ImPlot::PlotToPixels(p.x, p.y,IMPLOT_AUTO,IMPLOT_AUTO);
                     ImGui::SetCursorPos(pos - ImVec2(5, 5));
-                    ImGui::InvisibleButton("#invBt", {10, 10});
+                    // The right-click target must not join the keyboard
+                    // navigation stack, or Tab-cycling lands on it.
+                    ImGui::InvisibleButton("#invBt", {10, 10}, ImGuiButtonFlags_NoNavFocus);
                     ImGui::SetCursorPos(old_cursor_pos);
 
                     if (ImGui::BeginPopupContextItem()) {
@@ -751,6 +773,7 @@ static int OnGui() {
                         ImGui::SameLine(0, g.Style.ItemInnerSpacing.x);
                         drag_changed |= ImGui::DragFloat("##pos1y", &p.y, 0.01, 0, 10);
                         ImGui::SetItemTooltip("The point's value");
+                        ImGui::PopItemWidth();
                         ImGui::PopItemWidth();
                         ImGui::EndGroup();
                         modified |= drag_changed;
@@ -793,7 +816,8 @@ static int OnGui() {
                                 ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
                                 ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
                                 if (!is_start_or_end_point) { // avoid setting the align button cell
-                                    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+                                    // An initial width keeps the Align button's label from clipping.
+                                    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 56.0f);
                                 }
 
                                 if (p.use_polar_coordinates) {
@@ -1320,6 +1344,7 @@ void DroppedFilesCallback(GLFWwindow* /*window*/, int path_count, const char* pa
 
     if (!file_stream.is_open()) {
         fprintf(stderr, "Failed to open file %s\n", first_file);
+        ProfilesGui::Message("Cannot open " + std::string(first_file));
         return;
     }
 
@@ -1328,6 +1353,10 @@ void DroppedFilesCallback(GLFWwindow* /*window*/, int path_count, const char* pa
     const auto imported_params = ConfigHelper::ImportAny(file_stream, LUT_user_data, is_header_file);
     if (imported_params.has_value()) {
         LoadIntoEditor(imported_params.value());
+    } else {
+        /* The drop gives no other channel; a silent rejection looks like a
+         * dropped file that did nothing. */
+        ProfilesGui::Message(std::string(first_file) + " is not a YeetMouse config this GUI understands");
     }
 }
 
