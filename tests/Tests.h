@@ -66,6 +66,14 @@ public:
 
     static bool TestPacketPath();
 
+    /// The userspace packet path: the daemon's stream processor against the
+    /// direct engine call and against RawAccelOracle, packet by packet.
+    static bool TestUserspaceParity();
+
+    /// The daemon over its socket: the real yeetmoused binary, driven through
+    /// the same client code the GUI and yeetmousectl use.
+    static bool TestDaemonIPC();
+
     static bool TestRawAccelSetup();
 
 private:

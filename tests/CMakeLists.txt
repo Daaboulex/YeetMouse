@@ -60,7 +60,10 @@ add_executable(YeetMouseTests main.cpp
         ../driver/profile_table.c
         ../gui/Profiles.cpp
         ../gui/ImGuiStubs.cpp
-        ../driver/accel_modes.c)
+        ../driver/accel_modes.c
+        ../daemon/packet.c
+        ../core/yeetcore.c
+        ../core/params.c)
 
 target_compile_definitions(YeetMouseTests PRIVATE TEST_ENV FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
         SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}/scratch")
@@ -74,3 +77,26 @@ target_include_directories(YeetMouseTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../gui/External
 )
+
+# The real daemon, for the end-to-end socket tests: the tests start it on a
+# socket in the scratch directory and drive it over the wire.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBEVDEV REQUIRED libevdev)
+
+add_executable(yeetmoused
+        ../daemon/yeetmoused.c
+        ../daemon/devices.c
+        ../daemon/packet.c
+        ../daemon/log.c
+        ../core/yeetcore.c
+        ../core/params.c
+        ../driver/profile_table.c
+        ../driver/accel_modes.c)
+
+target_compile_definitions(yeetmoused PRIVATE YEETMOUSE_VERSION="test")
+target_compile_options(yeetmoused PRIVATE -funsigned-char)
+target_include_directories(yeetmoused PRIVATE ${LIBEVDEV_INCLUDE_DIRS})
+target_link_libraries(yeetmoused PRIVATE ${LIBEVDEV_LINK_LIBRARIES})
+
+add_dependencies(YeetMouseTests yeetmoused)
+target_compile_definitions(YeetMouseTests PRIVATE YEETMOUSED_BIN="$<TARGET_FILE:yeetmoused>")

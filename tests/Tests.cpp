@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <csignal>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
@@ -16,11 +17,15 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "config.h"
 #include "TestManager.h"
 #include "RawAccelOracle.h"
+#include "core/yeetcore.h"
+#include "daemon/ipc.h"
+#include "daemon/packet.h"
 #include "driver/profile_table.h"
 #include "gui/ConfigHelper.h"
 #include "gui/FunctionHelper.h"
@@ -3674,6 +3679,603 @@ bool Tests::TestPacketPath() {
         fprintf(stderr, "Exception: %s during the packet path\n", ex.what());
         supervisor.result = false;
     }
+
+    return supervisor.GetResult();
+}
+
+namespace {
+    /* Feeding the daemon's packet processor synthetic evdev events needs the
+     * same event shapes a real mouse produces; time is stamped from the
+     * packet's timestamp so the events look like evdev handed them over. */
+    struct input_event Motion(int type, int code, int value) {
+        struct input_event event = {};
+
+        event.type = static_cast<__u16>(type);
+        event.code = static_cast<__u16>(code);
+        event.value = value;
+        return event;
+    }
+
+    struct EmittedEvent {
+        int type, code, value;
+
+        bool operator==(const EmittedEvent &other) const {
+            return type == other.type && code == other.code && value == other.value;
+        }
+    };
+
+    /* Feeds synthetic events through the daemon's packet processor and
+     * collects everything the mirror would emit for them. */
+    std::vector<EmittedEvent> FeedEvents(yeetmouse_stream *stream, const profile_table *table,
+                                         const std::vector<struct input_event> &events, long long now_ns) {
+        struct yeetmouse_out out = {};
+        std::vector<EmittedEvent> emitted;
+
+        for (const struct input_event &event : events) {
+            struct input_event stamped = event;
+
+            stamped.time.tv_sec = static_cast<decltype(stamped.time.tv_sec)>(now_ns / 1000000000ll);
+            stamped.time.tv_usec = static_cast<decltype(stamped.time.tv_usec)>((now_ns % 1000000000ll) / 1000);
+            yeetmouse_stream_event(stream, table, &stamped, now_ns, &out);
+        }
+        for (unsigned i = 0; i < out.count; i++)
+            emitted.push_back({out.events[i].type, out.events[i].code, out.events[i].value});
+        return emitted;
+    }
+
+    /* The motion pair the mirror would emit for one REL_X/REL_Y/SYN packet. */
+    bool FeedMotion(yeetmouse_stream *stream, const profile_table *table, int dx, int dy, long long now_ns, int *out_x,
+                    int *out_y) {
+        std::vector<struct input_event> events = {Motion(EV_REL, REL_X, dx), Motion(EV_REL, REL_Y, dy),
+                                                  Motion(EV_SYN, SYN_REPORT, 0)};
+        auto emitted = FeedEvents(stream, table, events, now_ns);
+
+        *out_x = *out_y = 0;
+        bool seen_x = false, seen_y = false;
+        for (const EmittedEvent &event : emitted) {
+            if (event.type == EV_REL && event.code == REL_X) {
+                *out_x = event.value;
+                seen_x = true;
+            }
+            if (event.type == EV_REL && event.code == REL_Y) {
+                *out_y = event.value;
+                seen_y = true;
+            }
+        }
+        return seen_x || seen_y;
+    }
+
+    /* The device settings a Parameters' timing fields describe. */
+    accel_device DeviceArgsFor(const Parameters &params) {
+        accel_device device = {};
+        __s64 value = 0;
+
+        if (DriverHelper::FixedPoint(params.preScale, value))
+            device.pre_scale = value;
+        if (DriverHelper::FixedPoint(params.minTime, value))
+            device.min_time = value;
+        if (DriverHelper::FixedPoint(params.maxTime, value))
+            device.max_time = value;
+        device.fixed_time = params.fixedTime;
+        return device;
+    }
+
+    /* Packet gaps whose microsecond timestamps are exact, so the engine's
+     * measured time and the oracle's agree to the last bit. */
+    const double ParityIntervals[] = {0.05, 0.3, 0.9, 1.0, 1.4, 2.0, 8.0, 30.0, 150.0};
+    const int ParityIntervalCount = sizeof(ParityIntervals) / sizeof(ParityIntervals[0]);
+} // namespace
+
+bool Tests::TestUserspaceParity() {
+    TestSupervisor supervisor{"Userspace Packet Path"};
+
+    try {
+        /* The stream processor and a direct engine call over the same table
+         * agree exactly, on every curve mode, in both math flavours. This is
+         * the parity the port owes: the daemon must not change a single
+         * count the kernel path produced. */
+        supervisor.NextTest();
+        for (int mode = AccelMode_Linear; mode <= AccelMode_CustomCurve; mode++) {
+            for (bool exact : {false, true}) {
+                Parameters params = Profiles::CurveDefaults(static_cast<AccelMode>(mode));
+
+                params.exactMath = exact;
+                if (mode == AccelMode_Lut || mode == AccelMode_CustomCurve) {
+                    params.lutSize = 2;
+                    params.lutDataX[0] = 1;
+                    params.lutDataY[0] = 0.5;
+                    params.lutDataX[1] = 50;
+                    params.lutDataY[1] = 2;
+                }
+                yeetmouse_profile_args args{};
+                bool built = DriverHelper::ProfileArgs(params, "parity", args);
+
+                struct yeetcore *core = yeetcore_new();
+                const char *problem = nullptr;
+                accel_device device = DeviceArgsFor(params);
+
+                if (built)
+                    built = yeetcore_set_default(core, &args, &device, &problem) == 0;
+                if (!built && problem)
+                    fprintf(stderr, "the parity setup was refused: %s\n", problem);
+
+                const profile_table *table = built ? yeetcore_table(core) : nullptr;
+                struct accel_mouse direct = {};
+                struct yeetmouse_stream stream = {};
+
+                direct.path = {0x1234, 0x5678, false, 0, 0};
+                yeetmouse_stream_init(&stream);
+                stream.mouse.path = direct.path;
+
+                std::mt19937 rng(1000 + mode);
+                long long now = 0;
+                for (int i = 0; i < 400 && built; i++) {
+                    int dx = static_cast<int>(rng() % 121) - 60;
+                    int dy = static_cast<int>(rng() % 121) - 60;
+
+                    if (dx == 0 && dy == 0)
+                        continue;
+                    now += static_cast<long long>(ParityIntervals[rng() % ParityIntervalCount] * 1e6);
+                    int stream_x = 0, stream_y = 0, direct_x = dx, direct_y = dy;
+                    bool emitted = FeedMotion(&stream, table, dx, dy, now, &stream_x, &stream_y);
+
+                    accel_mouse_packet(&direct, table, now, &direct_x, &direct_y);
+                    built = emitted && stream_x == direct_x && stream_y == direct_y;
+                }
+                supervisor.Validate(built);
+                yeetcore_free(core);
+            }
+        }
+
+        /* A rig of the daemon side and the oracle side of one configuration,
+         * built from the same Raw Accel profile and device settings. */
+        std::ifstream file(FIXTURES_DIR "/rawaccel/power-velocity-output-cap.json");
+        RawAccel::Settings settings = RawAccel::Read(file);
+        const RawAccel::Profile oracle_profile = settings.profiles.at(0);
+        const RawAccel::DeviceConfig fixture_device = settings.devices.at(0).config;
+
+        struct Rig {
+            struct yeetcore *core = nullptr;
+            RawAccelOracle *oracle = nullptr;
+            yeetmouse_stream stream = {};
+            bool built = false;
+
+            Rig() = default;
+
+            ~Rig() {
+                yeetcore_free(core);
+                delete oracle;
+            }
+
+            Rig(const Rig &) = delete;
+            Rig &operator=(const Rig &) = delete;
+
+            Rig(Rig &&other) : core(other.core), oracle(other.oracle), stream(other.stream), built(other.built) {
+                other.core = nullptr;
+                other.oracle = nullptr;
+                other.built = false;
+            }
+
+            Rig &operator=(Rig &&) = delete;
+
+            const profile_table *table() const { return built ? yeetcore_table(core) : nullptr; }
+        };
+
+        auto rig = [&](const RawAccel::DeviceConfig &device_config,
+                       const std::function<void(Parameters &)> &adjust = {}) {
+            Rig result;
+            Parameters params = RawAccel::ToParameters(oracle_profile, device_config);
+
+            if (adjust)
+                adjust(params);
+            yeetmouse_profile_args args{};
+            result.built = DriverHelper::ProfileArgs(params, "parity", args);
+            result.core = yeetcore_new();
+            const char *problem = nullptr;
+            accel_device device = DeviceArgsFor(params);
+
+            if (result.built)
+                result.built = yeetcore_set_default(result.core, &args, &device, &problem) == 0;
+            if (!result.built && problem)
+                fprintf(stderr, "the parity rig was refused: %s\n", problem);
+            result.oracle = new RawAccelOracle(oracle_profile, device_config);
+            yeetmouse_stream_init(&result.stream);
+            result.stream.mouse.path = {0x046d, 0xc539, false, 0, 0};
+            return result;
+        };
+
+        /* Against RawAccelOracle on the fixture's power profile: 5000 random
+         * packets whose emitted counts sum to within one count of the
+         * oracle's, the way the engine's parity is already proven. */
+        supervisor.NextTest();
+        {
+            Rig parity = rig(fixture_device);
+            std::mt19937 rng(7);
+            long long now = 0;
+            long sum_x = 0, sum_y = 0, oracle_x = 0, oracle_y = 0;
+
+            for (int i = 0; i < 5000 && parity.built; i++) {
+                int dx = static_cast<int>(rng() % 161) - 80;
+                int dy = static_cast<int>(rng() % 161) - 80;
+
+                if (dx == 0 && dy == 0)
+                    continue;
+                double ms = ParityIntervals[rng() % ParityIntervalCount];
+                now += static_cast<long long>(ms * 1e6);
+                int out_x = 0, out_y = 0;
+
+                FeedMotion(&parity.stream, parity.table(), dx, dy, now, &out_x, &out_y);
+                RawAccelOracle::Output expected = parity.oracle->Packet(dx, dy, ms);
+                sum_x += out_x;
+                sum_y += out_y;
+                oracle_x += expected.countsX;
+                oracle_y += expected.countsY;
+                parity.built = std::labs(sum_x - oracle_x) <= 1 && std::labs(sum_y - oracle_y) <= 1;
+            }
+            supervisor.Validate(parity.built);
+        }
+
+        /* The timing rules: a minimum time clamps fast packets in the daemon
+         * exactly where it clamps them in the oracle. */
+        supervisor.NextTest();
+        {
+            RawAccel::DeviceConfig device = fixture_device;
+
+            device.minimumTime = 5;
+            device.maximumTime = 100;
+            device.pollTimeLock = false;
+            device.pollingRate = 0;
+            Rig parity = rig(device);
+            std::mt19937 rng(11);
+            long long now = 0;
+            long sum_x = 0, sum_y = 0, oracle_x = 0, oracle_y = 0;
+
+            for (int i = 0; i < 2000 && parity.built; i++) {
+                int dx = static_cast<int>(rng() % 161) - 80;
+                int dy = static_cast<int>(rng() % 161) - 80;
+
+                if (dx == 0 && dy == 0)
+                    continue;
+                now += 1000000; // 1 ms gaps, below the 5 ms floor
+                int out_x = 0, out_y = 0;
+
+                FeedMotion(&parity.stream, parity.table(), dx, dy, now, &out_x, &out_y);
+                RawAccelOracle::Output expected = parity.oracle->Packet(dx, dy, 1.0);
+                sum_x += out_x;
+                sum_y += out_y;
+                oracle_x += expected.countsX;
+                oracle_y += expected.countsY;
+                parity.built = std::labs(sum_x - oracle_x) <= 1 && std::labs(sum_y - oracle_y) <= 1;
+            }
+            supervisor.Validate(parity.built);
+        }
+
+        /* Fixed time: every packet takes the locked time no matter how far
+         * apart the timestamps are. */
+        supervisor.NextTest();
+        {
+            RawAccel::DeviceConfig device = fixture_device;
+
+            device.pollTimeLock = true;
+            device.pollingRate = 1000;
+            Rig parity = rig(device);
+            std::mt19937 rng(13);
+            long long now = 0;
+            long sum_x = 0, sum_y = 0, oracle_x = 0, oracle_y = 0;
+
+            for (int i = 0; i < 2000 && parity.built; i++) {
+                int dx = static_cast<int>(rng() % 161) - 80;
+                int dy = static_cast<int>(rng() % 161) - 80;
+
+                if (dx == 0 && dy == 0)
+                    continue;
+                now += (i % 2) ? 30000000 : 50000; // wildly uneven gaps
+                int out_x = 0, out_y = 0;
+
+                FeedMotion(&parity.stream, parity.table(), dx, dy, now, &out_x, &out_y);
+                RawAccelOracle::Output expected = parity.oracle->Packet(dx, dy, 1.0);
+                sum_x += out_x;
+                sum_y += out_y;
+                oracle_x += expected.countsX;
+                oracle_y += expected.countsY;
+                parity.built = std::labs(sum_x - oracle_x) <= 1 && std::labs(sum_y - oracle_y) <= 1;
+            }
+            supervisor.Validate(parity.built);
+        }
+
+        /* The idle clock: a click restarts the packet clock when the profile
+         * wants it, so the next motion is measured from the click. Without
+         * that, the second motion below would be measured from the first and
+         * the sums would drift apart. */
+        supervisor.NextTest();
+        {
+            RawAccel::DeviceConfig device = fixture_device;
+
+            device.minimumTime = 0.05;
+            device.maximumTime = 100;
+            device.pollTimeLock = false;
+            device.pollingRate = 0;
+            Rig parity = rig(device, [](Parameters &params) {
+                params.clockOnAnyReport = true;
+                params.minTime = 0.05;
+                params.maxTime = 100;
+                params.fixedTime = false;
+            });
+            std::mt19937 rng(17);
+            long long now = 0;
+            long sum_x = 0, sum_y = 0, oracle_x = 0, oracle_y = 0;
+            bool click_silent = true;
+
+            for (int i = 0; i < 1000 && parity.built; i++) {
+                int dx = static_cast<int>(rng() % 161) - 80;
+                int dy = static_cast<int>(rng() % 161) - 80;
+
+                if (dx == 0 && dy == 0)
+                    continue;
+                now += 2000000;
+                int out_x = 0, out_y = 0;
+                FeedMotion(&parity.stream, parity.table(), dx, dy, now, &out_x, &out_y);
+                now += 300000;
+                auto click = FeedEvents(&parity.stream, parity.table(), {Motion(EV_SYN, SYN_REPORT, 0)}, now);
+                click_silent &= click.size() == 1 && click[0].type == EV_SYN;
+                now += 2000000; // measured from the click, not from the motion
+                int next_x = 0, next_y = 0;
+                FeedMotion(&parity.stream, parity.table(), dx, dy, now, &next_x, &next_y);
+                RawAccelOracle::Output first = parity.oracle->Packet(dx, dy, 2.0);
+                RawAccelOracle::Output second = parity.oracle->Packet(dx, dy, 2.0);
+
+                sum_x += out_x + next_x;
+                sum_y += out_y + next_y;
+                oracle_x += first.countsX + second.countsX;
+                oracle_y += first.countsY + second.countsY;
+                parity.built = std::labs(sum_x - oracle_x) <= 2 && std::labs(sum_y - oracle_y) <= 2;
+            }
+            supervisor.Validate(click_silent);
+            supervisor.Validate(parity.built);
+        }
+
+        /* A report carrying two REL_X events sums them, the way Raw Accel
+         * does; the kernel driver's keep-the-last quirk is documented and
+         * not what the daemon does. */
+        supervisor.NextTest();
+        {
+            Rig parity = rig(fixture_device);
+            long long now = 0;
+            long sum_x = 0, sum_y = 0, oracle_x = 0, oracle_y = 0;
+
+            for (int i = 0; i < 1000 && parity.built; i++) {
+                now += 1000000;
+                std::vector<struct input_event> events = {Motion(EV_REL, REL_X, 3), Motion(EV_REL, REL_X, 5),
+                                                          Motion(EV_REL, REL_Y, 10), Motion(EV_SYN, SYN_REPORT, 0)};
+                auto emitted = FeedEvents(&parity.stream, parity.table(), events, now);
+                int out_x = 0, out_y = 0;
+
+                for (const EmittedEvent &event : emitted) {
+                    if (event.type == EV_REL && event.code == REL_X)
+                        out_x = event.value;
+                    if (event.type == EV_REL && event.code == REL_Y)
+                        out_y = event.value;
+                }
+                RawAccelOracle::Output expected = parity.oracle->Packet(8, 10, 1.0);
+                sum_x += out_x;
+                sum_y += out_y;
+                oracle_x += expected.countsX;
+                oracle_y += expected.countsY;
+                parity.built = std::labs(sum_x - oracle_x) <= 1 && std::labs(sum_y - oracle_y) <= 1;
+            }
+            supervisor.Validate(parity.built);
+        }
+
+        /* Buttons and wheel pass through untouched, a motionless report
+         * emits no motion, and a disabled device's packets come through raw. */
+        supervisor.NextTest();
+        {
+            Rig parity = rig(fixture_device);
+            std::vector<struct input_event> click = {Motion(EV_KEY, BTN_LEFT, 1), Motion(EV_REL, REL_WHEEL, 2),
+                                                     Motion(EV_SYN, SYN_REPORT, 0)};
+            auto emitted = FeedEvents(&parity.stream, parity.table(), click, 1000000);
+            std::vector<EmittedEvent> expected = {{EV_KEY, BTN_LEFT, 1}, {EV_REL, REL_WHEEL, 2}, {EV_SYN, SYN_REPORT, 0}};
+
+            supervisor.Validate(emitted == expected);
+
+            auto silent = FeedEvents(&parity.stream, parity.table(), {Motion(EV_SYN, SYN_REPORT, 0)}, 2000000);
+
+            supervisor.Validate(silent.size() == 1 && silent[0].type == EV_SYN && silent[0].code == SYN_REPORT);
+
+            RawAccel::DeviceConfig disabled = fixture_device;
+
+            disabled.disable = true;
+            RawAccelOracle oracle(oracle_profile, disabled);
+            yeetmouse_devices_args devices{};
+
+            devices.count = 1;
+            devices.devices[0].vendor = 0x046d;
+            devices.devices[0].product = 0xc539;
+            devices.devices[0].disabled = 1;
+            bool disabled_ok = yeetcore_set_devices(parity.core, &devices) == 0;
+
+            long long now = 3000000;
+            for (int i = 0; i < 200 && disabled_ok; i++) {
+                int dx = (i % 41) - 20;
+                int dy = -((i % 31) - 15);
+                now += 1000000;
+                int out_x = 0, out_y = 0;
+
+                FeedMotion(&parity.stream, parity.table(), dx, dy, now, &out_x, &out_y);
+                RawAccelOracle::Output raw = oracle.Packet(dx, dy, 1.0);
+                disabled_ok = out_x == raw.countsX && out_y == raw.countsY;
+            }
+            supervisor.Validate(disabled_ok);
+        }
+    } catch (std::exception &ex) {
+        fprintf(stderr, "Exception: %s during the userspace packet path\n", ex.what());
+        supervisor.result = false;
+    }
+
+    return supervisor.GetResult();
+}
+
+bool Tests::TestDaemonIPC() {
+    TestSupervisor supervisor{"Daemon IPC"};
+    std::string socket = std::string(SCRATCH_DIR) + "/yeetmouse-ipc-test.sock";
+
+    std::filesystem::create_directories(SCRATCH_DIR);
+    unlink(socket.c_str());
+
+    pid_t daemon = fork();
+
+    if (daemon < 0) {
+        fprintf(stderr, "cannot start the daemon: %s\n", std::strerror(errno));
+        return false;
+    }
+    if (daemon == 0) {
+        int log_fd = open((std::string(SCRATCH_DIR) + "/yeetmoused-test.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+        if (log_fd >= 0) {
+            dup2(log_fd, STDOUT_FILENO);
+            dup2(log_fd, STDERR_FILENO);
+            close(log_fd);
+        }
+        execlp(YEETMOUSED_BIN, "yeetmoused", "--socket", socket.c_str(), static_cast<char *>(nullptr));
+        _exit(127);
+    }
+
+    bool up = false;
+
+    for (int i = 0; i < 50 && !up; i++) {
+        struct stat info;
+
+        up = stat(socket.c_str(), &info) == 0 && S_ISSOCK(info.st_mode);
+        if (!up)
+            usleep(100 * 1000);
+    }
+    setenv("YEETMOUSE_SOCKET", socket.c_str(), 1);
+
+    try {
+        supervisor.Validate(up);
+        if (!up)
+            throw Profiles::Refused("the daemon never created its socket");
+
+        /* PING answers, and the status parses with the very code the GUI and
+         * yeetmousectl use. */
+        supervisor.NextTest();
+        Profiles::Daemon::Connection probe;
+        std::string reply;
+
+        supervisor.Validate(probe.Request(YEETMOUSE_IPC_PING, nullptr, 0, reply) == 0 &&
+                            reply.compare(0, 11, "yeetmoused ") == 0);
+
+        Profiles::LiveStatus live = Profiles::DriverStatus();
+
+        supervisor.Validate(live.generation >= 1 && live.defaultDigest != 0 && !live.defaultRefused);
+
+        /* A profile round trip through the client code: load, digest match,
+         * refuse to drop while a device line uses it, then drop it. */
+        supervisor.NextTest();
+        Parameters params = Profiles::CurveDefaults(AccelMode_Linear);
+
+        params.sens = 1.2f;
+        Profiles::DriverLoad("ipctest", params);
+        live = Profiles::DriverStatus();
+        std::optional<uint64_t> digest = Profiles::ProfileDigest(params, "ipctest");
+
+        supervisor.Validate(digest && live.profiles.count("ipctest") && live.profiles.at("ipctest") == *digest);
+
+        std::vector<Profiles::DeviceLine> lines = {{0x046d, 0xc08b, "ipctest", 1, 0, 100, false, ""}};
+
+        Profiles::DriverSetDevices(lines);
+        live = Profiles::DriverStatus();
+        supervisor.Validate(live.devices.size() == 1 && live.devices[0].profile == "ipctest" &&
+                            live.devices[0].vendor == 0x046d);
+
+        bool busy = false;
+
+        try {
+            Profiles::DriverDrop("ipctest");
+        } catch (const Profiles::Refused &refused) {
+            busy = refused.code == EBUSY;
+        }
+        supervisor.Validate(busy);
+
+        /* A claim lives for its connection and dies with it. */
+        supervisor.NextTest();
+        {
+            Profiles::Daemon::Connection claimer;
+
+            claimer.Claim("ipctest");
+            live = Profiles::DriverStatus();
+            supervisor.Validate(!live.claims.empty() && live.claims.back() == "ipctest");
+
+            bool unknown = false;
+
+            try {
+                claimer.Claim("no-such-profile");
+            } catch (const Profiles::Refused &refused) {
+                unknown = refused.code == ENOENT;
+            }
+            supervisor.Validate(unknown);
+        }
+        live = Profiles::DriverStatus();
+        supervisor.Validate(live.claims.empty());
+
+        /* The staged parameters: set, read back, applied, and a refusal that
+         * names the offending value and leaves the previous default live. */
+        supervisor.NextTest();
+        Profiles::Daemon::SetParam("Sensitivity", "1.5");
+        auto staged = Profiles::Daemon::GetParams();
+
+        supervisor.Validate(staged.count("Sensitivity") && staged.at("Sensitivity") == "1.5");
+
+        __u64 before = Profiles::DriverStatus().defaultDigest;
+
+        Profiles::Daemon::Apply();
+        __u64 after = Profiles::DriverStatus().defaultDigest;
+
+        supervisor.Validate(before != after);
+
+        Profiles::Daemon::SetParam("LpNorm", "0");
+        bool refused_apply = false;
+
+        try {
+            Profiles::Daemon::Apply();
+        } catch (const Profiles::Refused &refused) {
+            refused_apply = refused.code == EINVAL;
+        }
+        supervisor.Validate(refused_apply);
+
+        auto problem = Profiles::Daemon::ConsumeProblem();
+
+        supervisor.Validate(problem && problem->find("Lp Norm") != std::string::npos);
+        live = Profiles::DriverStatus();
+        supervisor.Validate(live.defaultRefused && live.defaultRefused->find("Lp Norm") != std::string::npos);
+
+        Profiles::Daemon::SetParam("LpNorm", "2");
+        Profiles::Daemon::Apply();
+        live = Profiles::DriverStatus();
+        supervisor.Validate(!live.defaultRefused && live.defaultDigest == after);
+
+        /* The protocol's error paths. */
+        supervisor.NextTest();
+        supervisor.Validate(probe.Request(999, nullptr, 0, reply) == -ENOTTY);
+        supervisor.Validate(probe.Request(YEETMOUSE_IPC_DROP_PROFILE, "short", 5, reply) == -EINVAL);
+        supervisor.Validate(probe.Request(YEETMOUSE_IPC_GET_PARAM, "Nope\x00", 5, reply) == -EINVAL);
+
+        /* Clean up the daemon's state so a rerun starts fresh. */
+        Profiles::DriverSetDevices({});
+        Profiles::DriverDrop("ipctest");
+    } catch (std::exception &ex) {
+        fprintf(stderr, "Exception: %s during the daemon IPC\n", ex.what());
+        supervisor.result = false;
+    }
+
+    unsetenv("YEETMOUSE_SOCKET");
+    kill(daemon, SIGTERM);
+    int status = 0;
+
+    while (waitpid(daemon, &status, 0) < 0 && errno == EINTR)
+        ;
+    supervisor.Validate(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    unlink(socket.c_str());
 
     return supervisor.GetResult();
 }
