@@ -10,7 +10,14 @@
 #include "ProfilesGui.h"
 #include "Profiles.h"
 #include <chrono>
+#include <cerrno>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
 #include <fstream>
+#include <signal.h>
+#include <sys/file.h>
 #include <vector>
 #include <unistd.h>
 #include <GLFW/glfw3.h>
@@ -1388,9 +1395,63 @@ void DroppedFilesCallback(GLFWwindow* /*window*/, int path_count, const char* pa
     }
 }
 
+static volatile std::sig_atomic_t g_want_close = 0;
+static volatile std::sig_atomic_t g_want_raise = 0;
+
+static void HandleGuiSignal(int sig) {
+    if (sig == SIGTERM || sig == SIGINT) {
+        if (g_want_close)
+            _exit(0);
+        g_want_close = 1;
+    } else if (sig == SIGUSR1) {
+        g_want_raise = 1;
+    }
+}
+
+static std::string RuntimeGuiPath(const char *name) {
+    const char *dir = std::getenv("XDG_RUNTIME_DIR");
+    if (dir && dir[0] != '\0')
+        return std::string(dir) + "/" + name;
+    return "/tmp/" + std::string(name) + "-" + std::to_string(static_cast<long>(getuid()));
+}
+
 int main() {
-    if (GUI::Setup(OnGui) != 0)
+    const std::string pid_path = RuntimeGuiPath("yeetmouse-gui.pid");
+    int lock_fd = open(pid_path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (lock_fd >= 0 && flock(lock_fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
+        char buf[32]{};
+        ssize_t n = pread(lock_fd, buf, sizeof(buf) - 1, 0);
+        close(lock_fd);
+        if (n > 0) {
+            long pid = std::strtol(buf, nullptr, 10);
+            if (pid > 1)
+                kill(static_cast<pid_t>(pid), SIGUSR1);
+        }
+        return 0;
+    }
+    if (lock_fd >= 0) {
+        if (ftruncate(lock_fd, 0) == 0) {
+            char buf[32];
+            int len = std::snprintf(buf, sizeof(buf), "%ld\n", static_cast<long>(getpid()));
+            if (len > 0 && pwrite(lock_fd, buf, static_cast<size_t>(len), 0) < 0) {
+            }
+        }
+    }
+
+    struct sigaction sa{};
+    sa.sa_handler = HandleGuiSignal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGUSR1, &sa, nullptr);
+
+    if (GUI::Setup(OnGui) != 0) {
+        if (lock_fd >= 0) {
+            unlink(pid_path.c_str());
+            close(lock_fd);
+        }
         return 1;
+    }
     ImPlot::CreateContext();
 
     ImGui::GetIO().IniFilename = nullptr;
@@ -1400,10 +1461,21 @@ int main() {
 
     ProfilesGui::Start(LoadIntoEditor);
 
-
     while (true) {
+        if (g_want_close || glfwWindowShouldClose(GUI::window))
+            break;
+        if (g_want_raise) {
+            g_want_raise = 0;
+            glfwRestoreWindow(GUI::window);
+            glfwFocusWindow(GUI::window);
+        }
         if (GUI::RenderFrame())
             break;
+    }
+
+    if (lock_fd >= 0) {
+        unlink(pid_path.c_str());
+        close(lock_fd);
     }
 
     GUI::ShutDown();

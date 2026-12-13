@@ -156,8 +156,9 @@ install_tray_files:
 	@echo -e "\n::\033[34m Installing tray companion\033[0m"
 	@echo "====================================================="
 	install -m 755 -v -D tray/$(TRAY_BINARY) $(DESTDIR)/usr/bin/$(TRAY_INSTALL_NAME)
-	install -m 755 -v -d $(DESTDIR)/usr/share/icons/hicolor/scalable/status
+	install -m 755 -v -d $(DESTDIR)/usr/share/icons/hicolor/scalable/status $(DESTDIR)/usr/share/yeetmouse/icons
 	install -m 644 -v $(TRAY_STATUS_ICONS) $(DESTDIR)/usr/share/icons/hicolor/scalable/status/
+	install -m 644 -v $(TRAY_STATUS_ICONS) $(DESTDIR)/usr/share/yeetmouse/icons/
 
 install_tray:
 	$(MAKE) tray
@@ -178,6 +179,7 @@ remove_tray:
 	@echo "====================================================="
 	rm -f $(DESTDIR)/usr/bin/$(TRAY_INSTALL_NAME)
 	rm -f $(DESTDIR)/usr/share/icons/hicolor/scalable/status/yeetmouse-tray-*.svg
+	rm -rf $(DESTDIR)/usr/share/yeetmouse/icons
 
 install_userspace: yeetmoused yeetmousectl
 	@echo -e "\n::\033[34m Installing userspace tools\033[0m"

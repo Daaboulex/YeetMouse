@@ -66,6 +66,8 @@ stdenv.mkDerivation rec {
       for icon in active claimed paused offline; do
         install -Dm644 "$sourceRoot/media/yeetmouse-tray-$icon.svg" \
           "$out/share/icons/hicolor/scalable/status/yeetmouse-tray-$icon.svg"
+        install -Dm644 "$sourceRoot/media/yeetmouse-tray-$icon.svg" \
+          "$out/share/yeetmouse/icons/yeetmouse-tray-$icon.svg"
       done
       runHook postInstall
     '';

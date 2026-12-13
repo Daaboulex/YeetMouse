@@ -93,7 +93,8 @@ namespace Tray {
     inline Snapshot BuildSnapshot(const std::optional<Profiles::LiveStatus> &status,
                                   const std::string &backendLabel, const std::string &statusProblem,
                                   const std::vector<std::string> &profiles,
-                                  const std::vector<Profiles::DeviceLine> &configured, bool paused) {
+                                  const std::vector<Profiles::DeviceLine> &configured, bool paused,
+                                  bool guiVisible = false) {
         Snapshot snap;
         if (!status) {
             snap.state = VisualState::Offline;
@@ -294,7 +295,7 @@ namespace Tray {
 
         MenuItem open_item;
         open_item.id = next_id++;
-        open_item.label = "Open YeetMouse";
+        open_item.label = guiVisible ? "Hide YeetMouse" : "Show YeetMouse";
         open_item.action = ActionKind::OpenGui;
         snap.items.push_back(open_item);
 
@@ -307,7 +308,7 @@ namespace Tray {
         snap.items.push_back(quit_item);
 
         snap.fingerprint = snap.iconName + "|" + snap.summary + "|" + snap.tooltipBody + "|p=" +
-                           (paused ? "1" : "0");
+                           (paused ? "1" : "0") + "|v=" + (guiVisible ? "1" : "0");
         for (const std::string &name : profiles)
             snap.fingerprint += "|P:" + name;
         for (const Profiles::DeviceLine &line : configured)

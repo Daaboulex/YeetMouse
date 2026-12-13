@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <optional>
+#include <signal.h>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -37,6 +38,8 @@ namespace {
         std::string iconThemeDir;
         std::string guiBinary = "yeetmouse";
         bool paused = false;
+        pid_t guiPid = 0;
+        std::chrono::steady_clock::time_point lastGuiLaunch{};
         uint32_t menuRevision = 1;
         Tray::Snapshot snapshot;
     };
@@ -45,7 +48,13 @@ namespace {
         std::error_code ec;
         std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe", ec);
         if (!ec) {
-            std::filesystem::path bundled = exe.parent_path().parent_path() / "share" / "icons";
+            std::filesystem::path share = exe.parent_path().parent_path() / "share";
+            // Plasma's StatusNotifierItemSource requires IconThemePath to end in "icons"
+            // (<app>/icons) so root SVGs resolve without an external index.theme.
+            std::filesystem::path flat = share / "yeetmouse" / "icons";
+            if (std::filesystem::exists(flat / "yeetmouse-tray-active.svg", ec))
+                return flat.string();
+            std::filesystem::path bundled = share / "icons";
             if (std::filesystem::exists(bundled / "hicolor" / "scalable" / "status" / "yeetmouse-tray-active.svg", ec))
                 return bundled.string();
         }
@@ -63,14 +72,59 @@ namespace {
         return "yeetmouse";
     }
 
-    void LaunchGui(const std::string &binary) {
+    std::string RuntimeGuiPath(const char *name) {
+        const char *dir = std::getenv("XDG_RUNTIME_DIR");
+        if (dir && dir[0] != '\0')
+            return std::string(dir) + "/" + name;
+        return "/tmp/" + std::string(name) + "-" + std::to_string(static_cast<long>(getuid()));
+    }
+
+    pid_t RunningGuiPid(TrayApp &app) {
+        if (app.guiPid > 1 && kill(app.guiPid, 0) == 0)
+            return app.guiPid;
+        app.guiPid = 0;
+        FILE *fp = std::fopen(RuntimeGuiPath("yeetmouse-gui.pid").c_str(), "r");
+        if (!fp)
+            return 0;
+        long pid = 0;
+        int matched = std::fscanf(fp, "%ld", &pid);
+        std::fclose(fp);
+        if (matched == 1 && pid > 1 && kill(static_cast<pid_t>(pid), 0) == 0) {
+            app.guiPid = static_cast<pid_t>(pid);
+            return app.guiPid;
+        }
+        return 0;
+    }
+
+    bool IsGuiVisible(TrayApp &app) {
+        return RunningGuiPid(app) > 0;
+    }
+
+    void ToggleGui(TrayApp &app) {
+        if (pid_t existing = RunningGuiPid(app); existing > 0) {
+            kill(existing, SIGTERM);
+            for (int i = 0; i < 20 && kill(existing, 0) == 0; i++)
+                usleep(10000);
+            if (kill(existing, 0) == 0)
+                kill(existing, SIGTERM);
+            app.guiPid = 0;
+            return;
+        }
+        auto now = std::chrono::steady_clock::now();
+        if (app.lastGuiLaunch.time_since_epoch().count() != 0 &&
+            now - app.lastGuiLaunch < std::chrono::milliseconds(500)) {
+            return;
+        }
+        app.lastGuiLaunch = now;
         pid_t pid = fork();
         if (pid == 0) {
             setsid();
-            execl(binary.c_str(), "yeetmouse", static_cast<char *>(nullptr));
+            execl(app.guiBinary.c_str(), "yeetmouse", static_cast<char *>(nullptr));
             execlp("yeetmouse", "yeetmouse", static_cast<char *>(nullptr));
             _exit(127);
         }
+        if (pid > 0)
+            app.guiPid = pid;
     }
 
     /* Fallback 22x22 ARGB32 icon bytes for bars without theme lookup support. */
@@ -163,7 +217,8 @@ namespace {
         } catch (const Profiles::Refused &) {
         }
         std::string backend = Profiles::Backend::Describe().status_label;
-        Tray::Snapshot next = Tray::BuildSnapshot(status, backend, problem, profiles, configured, app.paused);
+        Tray::Snapshot next =
+            Tray::BuildSnapshot(status, backend, problem, profiles, configured, app.paused, IsGuiVisible(app));
         bool changed = next.fingerprint != app.snapshot.fingerprint;
         app.snapshot = std::move(next);
         if (changed) {
@@ -242,7 +297,8 @@ namespace {
     void ExecuteMenuAction(TrayApp &app, const Tray::MenuItem &item) {
         switch (item.action) {
             case Tray::ActionKind::OpenGui:
-                LaunchGui(app.guiBinary);
+                ToggleGui(app);
+                RefreshSnapshot(app, true);
                 return;
             case Tray::ActionKind::TogglePause:
                 TogglePause(app);
@@ -525,7 +581,8 @@ namespace {
 
     int MethodActivate(sd_bus_message *m, void *userdata, sd_bus_error *) {
         TrayApp *app = static_cast<TrayApp *>(userdata);
-        LaunchGui(app->guiBinary);
+        ToggleGui(*app);
+        RefreshSnapshot(*app, true);
         return sd_bus_reply_method_return(m, "");
     }
 
@@ -871,7 +928,8 @@ int main(int argc, char **argv) {
         if (r > 0)
             continue;
         auto now = std::chrono::steady_clock::now();
-        if (now - last_poll >= std::chrono::seconds(1)) {
+        auto interval = app.guiPid > 0 ? std::chrono::milliseconds(250) : std::chrono::milliseconds(1000);
+        if (now - last_poll >= interval) {
             RefreshSnapshot(app, true);
             last_poll = now;
         }

@@ -2831,9 +2831,22 @@ bool Tests::TestProfileFiles() {
         std::vector<Profiles::DeviceLine> paused_lines = Tray::BuildPausedLines(deduped, tray_cfg);
         supervisor.Validate(paused_lines.size() == 2 && paused_lines[0].disabled() && paused_lines[1].disabled() &&
                             paused_lines[1].uniq == "11-22-33-44");
-        Tray::Snapshot tray_paused = Tray::BuildSnapshot(deduped, "Kernel driver active", "", {"power", "jump"}, tray_cfg, true);
+        Tray::Snapshot tray_paused = Tray::BuildSnapshot(deduped, "Kernel driver active", "", {"power", "jump"}, tray_cfg, true, true);
+        const Tray::MenuItem *toggle_gui_closed = nullptr;
+        const Tray::MenuItem *toggle_gui_open = nullptr;
+        for (const Tray::MenuItem &item : tray_active.items)
+            if (item.action == Tray::ActionKind::OpenGui)
+                toggle_gui_closed = &item;
+        for (const Tray::MenuItem &item : tray_paused.items)
+            if (item.action == Tray::ActionKind::OpenGui)
+                toggle_gui_open = &item;
         supervisor.Validate(tray_paused.state == Tray::VisualState::Paused &&
-                            tray_paused.iconName == "yeetmouse-tray-paused");
+                            tray_paused.iconName == "yeetmouse-tray-paused" &&
+                            toggle_gui_closed != nullptr && toggle_gui_closed->label == "Show YeetMouse" &&
+                            toggle_gui_open != nullptr && toggle_gui_open->label == "Hide YeetMouse" &&
+                            tray_paused.fingerprint !=
+                                Tray::BuildSnapshot(deduped, "Kernel driver active", "", {"power", "jump"}, tray_cfg, true, false)
+                                    .fingerprint);
 
         Parameters from;
         from.sens = 0.3f;
