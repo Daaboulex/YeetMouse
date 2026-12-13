@@ -3180,6 +3180,41 @@ bool Tests::TestConfigFiles() {
         supervisor.Validate(DriverHelper::RunProgram({"true"}) == 0);
         supervisor.Validate(DriverHelper::RunProgram({"/nonexistent/program"}) != 0);
         supervisor.Validate(DriverHelper::RunProgram({}) == -1);
+
+        supervisor.NextTest();
+        {
+            CustomCurve two;
+            two.points = {{5, 1}, {50, 2}};
+            two.control_points = {{ImVec2{40, 1}, ImVec2{20, 2}}, {ImVec2{0, 0}, ImVec2{0, 0}}};
+            two.SmoothBezier();
+            supervisor.Validate(two.control_points.size() == 1);
+
+            CustomCurve empty_curve;
+            empty_curve.points.clear();
+            empty_curve.control_points.clear();
+            double lx[YEETMOUSE_LUT_POINTS] = {}, ly[YEETMOUSE_LUT_POINTS] = {};
+            supervisor.Validate(empty_curve.ExportCurveToLUT(lx, ly) == 0);
+
+            Parameters single_lut;
+            single_lut.accelMode = AccelMode_Lut;
+            single_lut.sens = 1.5f;
+            single_lut.preScale = 1.0f;
+            single_lut.lutSize = 1;
+            single_lut.lutDataX[0] = 5.0;
+            single_lut.lutDataY[0] = 2.0;
+            CachedFunction single_fn(0.2f, &single_lut);
+            supervisor.Validate(std::fabs(single_fn.EvalFuncAt(10.0f) - 3.0f) < 1e-4f);
+
+            char local_lut[MAX_LUT_TEXT_LEN] = {};
+            bool hdr = false;
+            std::istringstream cfg("#define SENSITIVITY 1.25\n\nbare_line_no_eq\n");
+            auto parsed_cfg = ConfigHelper::ImportAny(cfg, local_lut, hdr);
+            supervisor.Validate(hdr);
+            std::istringstream plain("\n\nsens=1.5\nnoequals\n");
+            bool plain_hdr = false;
+            auto parsed_plain = ConfigHelper::ImportAny(plain, local_lut, plain_hdr);
+            supervisor.Validate(parsed_plain && std::fabs(parsed_plain->sens - 1.5f) < 1e-4f);
+        }
     } catch (std::exception &ex) {
         fprintf(stderr, "Exception: %s during config files\n", ex.what());
         supervisor.result = false;

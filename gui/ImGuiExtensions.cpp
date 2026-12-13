@@ -32,8 +32,8 @@ bool ImGui::Toggle(const char *label, bool *value) {
 bool ImPlot::DragPoint(int id, float *x, float *y, const ImVec4 &col, float size, ImPlotDragToolFlags flags,
     bool *out_clicked, bool *out_hovered, bool *out_held) {
     double d_x = *x, d_y = *y;
-    DragPoint(id, &d_x, &d_y, col, size, flags, out_clicked, out_hovered, out_held);
+    bool clicked = DragPoint(id, &d_x, &d_y, col, size, flags, out_clicked, out_hovered, out_held);
     *x = static_cast<float>(d_x);
     *y = static_cast<float>(d_y);
-    return *out_clicked;
+    return clicked;
 }

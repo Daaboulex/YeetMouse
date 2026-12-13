@@ -121,6 +121,8 @@ int CustomCurve::ExportCurveToLUT(double *LUT_data_x, double *LUT_data_y) const 
     }
 
     // Normalize lengths [0,1]
+    if (len_sum <= 1e-9 || points.back().x <= 0.0f)
+        return 0;
     for (auto &seg: seg_len)
         seg = seg / len_sum * (points.size() - 1);
 
@@ -140,14 +142,19 @@ int CustomCurve::ExportCurveToLUT(double *LUT_data_x, double *LUT_data_y) const 
         if (curve_arc_len[start + index] > tg_arc_len) {
             index--;
         }
+        if (index < 0)
+            return 0.0f;
+        if (index >= PRE_LUT_ARRAY_SIZE - 1)
+            return 1.0f;
 
         float lengthBefore = curve_arc_len[start + index];
-        if (lengthBefore == tg_arc_len) {
+        float denom = curve_arc_len[start + index + 1] - lengthBefore;
+        if (lengthBefore == tg_arc_len || denom <= 1e-9f) {
             return (float) index / (PRE_LUT_ARRAY_SIZE - 1);
         }
 
         // interpolate
-        return (index + (tg_arc_len - lengthBefore) / (curve_arc_len[start + index + 1] - lengthBefore)) / (
+        return (index + (tg_arc_len - lengthBefore) / denom) / (
                    PRE_LUT_ARRAY_SIZE - 1);
     };
 
@@ -161,7 +168,7 @@ int CustomCurve::ExportCurveToLUT(double *LUT_data_x, double *LUT_data_y) const 
         float t = 0;
         //u = ((float)i / (MAX_LUT_ARRAY_SIZE - 1));
 
-        int edge_idx = (int) (u * (points.size() - 1));
+        int edge_idx = std::clamp((int) (u * (points.size() - 1)), 0, (int) points.size() - 2);
 
         float local_u = u * (points.size() - 1) - edge_idx;
         //printf("u = %f, edge_idx = %d, local_u = %f\n", u, edge_idx, local_u);
@@ -320,15 +327,16 @@ void CustomCurve::SmoothBezier() {
     }
 
     if (n == 1) {
-        bezier_control_points.resize(2);
+        bezier_control_points.resize(1);
         // Special case: Bezier curve should be a straight line.
 
         // 3P1 = 2P0 + P3
         bezier_control_points[0][0] = (center_points[0] * 2 + center_points[1]) / 3;
 
-        // P2 = 2P1 – P0
+        // P2 = 2P1 - P0
         bezier_control_points[0][1] = bezier_control_points[0][0] * 2 - center_points[0];
 
+        ApplyCurveConstraints();
         return;
     }
 

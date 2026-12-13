@@ -675,7 +675,10 @@ namespace ProfilesGui {
         if (!view.status) {
             item(Warning, ShortProblem(), view.problem);
         } else {
-            item(Good, "Driver live", "The driver is loaded and reports its settings");
+            const bool daemon = Profiles::Daemon::Active();
+            item(Good, daemon ? "Userspace daemon live" : "Kernel driver live",
+                 daemon ? "yeetmoused answers on its socket and reports its settings"
+                        : "The kernel driver is loaded and reports its settings");
             if (!view.status->claims.empty())
                 item(Notice, "Game running: " + view.status->claims.back(),
                      "Its profile drives every mouse until the game exits");
@@ -1013,7 +1016,7 @@ namespace ProfilesGui {
         if (ImGui::BeginPopupModal("Raw Accel import", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::Text("Which mouse's settings?");
             std::optional<std::string> chosen;
-            if (import_settings) {
+            if (import_settings && !import_settings->profiles.empty()) {
                 if (ImGui::Selectable(("Unlisted mice: " + import_settings->profiles.front().name).c_str()))
                     chosen = "";
                 ImGui::SetItemTooltip("Load the profile for mice the file does not list");

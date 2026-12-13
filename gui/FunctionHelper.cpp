@@ -366,34 +366,18 @@ float CachedFunction::EvalFuncAt(float x) const {
         case AccelMode_CustomCurve:
         case AccelMode_Lut: // LUT
         {
-            if (params->lutSize == 0)
+            if (params->lutSize <= 0)
                 break;
 
-            if (x < params->lutDataX[0]) {
+            if (params->lutSize == 1 || x < params->lutDataX[0]) {
                 val = params->lutDataY[0];
-                if (params->lutVelocity)
+                if (params->lutVelocity && params->lutDataX[0] > 0)
                     val /= params->lutDataX[0];
                 break;
             }
 
             // Binary Search for the closest value smaller than x, so the n+1 value is greater than x
             int l = 0, r = params->lutSize - 1;
-            // while(l <= r) {
-            //     int mid = (r + l) / 2;
-            //
-            //     if(x > params->LUT_data_x[mid]) {
-            //         l = mid + 1;
-            //     }
-            //     else if(x < params->LUT_data_x[mid]) {
-            //         r = mid - 1;
-            //     }
-            //     else { // This should never happen
-            //         break;
-            //     }
-            // }
-            //
-            // int best_point = l;
-
             int best_point = params->lutSize - 1;
             while (l <= r) {
                 int mid = (r + l) / 2;
@@ -406,17 +390,15 @@ float CachedFunction::EvalFuncAt(float x) const {
                 }
             }
 
-            int pos = std::min(best_point - 1, (int) params->lutSize - 2);
-            float p = params->lutDataY[(int) (pos)]; // p element
-            float p1 = params->lutDataY[(int) (pos) + 1]; // p + 1 element
-            // derived from this (lerp): frac * params->LUT_data_x[l + 1] + params->LUT_data_x[l] = x
-            float frac = (x - params->lutDataX[pos]) / (params->lutDataX[pos + 1] - params->lutDataX[pos]);
-
-            //printf("frac: %f\n", frac);
+            int pos = std::clamp(best_point - 1, 0, (int) params->lutSize - 2);
+            float p = params->lutDataY[pos];
+            float p1 = params->lutDataY[pos + 1];
+            double dx = params->lutDataX[pos + 1] - params->lutDataX[pos];
+            float frac = std::fabs(dx) > 1e-12 ? static_cast<float>((x - params->lutDataX[pos]) / dx) : 0.0f;
 
             // Interpolate between p and p+1 elements
             val = LERP(p, p1, frac);
-            if (params->lutVelocity)
+            if (params->lutVelocity && x > 0)
                 val /= x;
             break;
         }

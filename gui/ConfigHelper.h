@@ -42,7 +42,7 @@ std::optional<Parameters> ConfigHelper::ImportAny(StreamType &stream, char *lut_
         if (idx == 0 && (line.find("#define") != std::string::npos || line.find("//") != std::string::npos))
             is_config_h = true;
 
-        if (is_config_h && line[0] == '/' && line[1] == '/')
+        if (is_config_h && line.size() >= 2 && line[0] == '/' && line[1] == '/')
             continue;
 
         std::string name;
@@ -68,9 +68,12 @@ std::optional<Parameters> ConfigHelper::ImportAny(StreamType &stream, char *lut_
                 } else
                     continue;
             } else {
-                name = part.substr(0, part.find('='));
+                auto eq = part.find('=');
+                if (eq == std::string::npos)
+                    continue;
+                name = part.substr(0, eq);
                 STRING_2_LOWERCASE(name);
-                val_str = part.substr(part.find('=') + 1);
+                val_str = part.substr(eq + 1);
                 //printf("val str = %s\n", val_str.c_str());
                 if (!val_str.empty()) {
                     try {

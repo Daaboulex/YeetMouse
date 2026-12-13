@@ -479,7 +479,8 @@ static int OnGui() {
 
                         change |= drag_changed;
 
-                        if (move_control_points_along && drag_changed) {
+                        if (move_control_points_along && drag_changed && points.size() > 1 &&
+                            control_points.size() >= points.size() - 1) {
                             ImVec2 drag = p - p_before;
 
                             //printf("held drag = (%.2f, %.2f)\n", drag.x, drag.y);
@@ -612,9 +613,12 @@ static int OnGui() {
     ImVec2 mouse_delta = {
         static_cast<float>(mouse_pos[0] - last_mouse_pos.x), static_cast<float>(mouse_pos[1] - last_mouse_pos.y)
     };
-    float mouse_speed = std::sqrt(ImLengthSqr(mouse_delta));
-    mouse_speed = mouse_speed / std::chrono::duration_cast<milliseconds>(steady_clock::now() - last_probe_time).count();
-    mouse_speed /= (live_known ? functions[0] : functions[selected_mode]).EvalFuncAt(mouse_speed); // Normalize in regard to acceleration (to get raw speed)
+    auto elapsed_us = std::chrono::duration_cast<microseconds>(steady_clock::now() - last_probe_time).count();
+    float dt_ms = std::max(elapsed_us / 1000.0f, 0.1f);
+    float mouse_speed = std::sqrt(ImLengthSqr(mouse_delta)) / dt_ms;
+    float norm_scale = (live_known ? functions[0] : functions[selected_mode]).EvalFuncAt(mouse_speed);
+    if (std::isfinite(norm_scale) && norm_scale > 1e-4f)
+        mouse_speed /= norm_scale; // Normalize in regard to acceleration (to get raw speed)
     // It's a rough approximation because in the time of 1 frame, tens of mouse packets can be received (thus "accelerated").
     last_probe_time = steady_clock::now();
     if (mouse_speed > recent_mouse_top_speed) {
@@ -689,7 +693,7 @@ static int OnGui() {
 
             if (!points.empty()) {
                 // Draw lines between control and Bezier points
-                if (show_custom_curve_control_points) {
+                if (show_custom_curve_control_points && control_points.size() >= points.size() - 1) {
                     ImPlot::PushPlotClipRect();
                     for (int i = 0; i < points.size() - 1; ++i) {
                         // If none of the control points are enabled,
@@ -957,9 +961,11 @@ static int OnGui() {
                                             // vector, we need the direction to align
                                             auto length_vector_2 = p2 - p;
                                             auto length_2 = std::sqrt(ImLengthSqr(length_vector_2));
-                                            auto direction = length_vector_2 / length_2;
-                                            p1 = p - direction * length;
-                                            modified = true;
+                                            if (length_2 > 1e-6f) {
+                                                auto direction = length_vector_2 / length_2;
+                                                p1 = p - direction * length;
+                                                modified = true;
+                                            }
                                         }
                                         ImGui::SetItemTooltip("Line this handle up with the other side");
                                     }
@@ -972,18 +978,32 @@ static int OnGui() {
                         }
                         if (ImGui::Button("Remove", {-1, 0})) {
                             points.erase(points.begin() + i);
-                            if (!points.empty()) {
-                                if (i > 0 && i < points.size()) {
+                            if (held_point == i) {
+                                held_point = -1;
+                                last_held_point = -1;
+                            } else if (held_point > i) {
+                                held_point--;
+                            }
+                            if (hovered_point == i)
+                                hovered_point = -1;
+                            else if (hovered_point > i)
+                                hovered_point--;
+                            if (!points.empty() && !control_points.empty()) {
+                                if (i > 0 && i < points.size() && i < control_points.size()) {
                                     // Swap control points before erasing, because of how control points are stored
                                     std::swap(control_points[i - 1][0], control_points[i][0]);
                                 }
-                                if (i > 0)
-                                    control_points.erase(control_points.begin() + i - 1);
-                                else
-                                    control_points.erase(control_points.begin() + i);
+                                size_t cp_idx = i > 0 ? static_cast<size_t>(i - 1) : 0;
+                                if (cp_idx < control_points.size())
+                                    control_points.erase(control_points.begin() + cp_idx);
+                            } else {
+                                control_points.clear();
                             }
                             modified = true;
                             ImGui::CloseCurrentPopup();
+                            ImGui::EndPopup();
+                            ImGui::PopID();
+                            break;
                         }
                         ImGui::SetItemTooltip("Remove this point");
                         ImGui::EndPopup();
@@ -1118,11 +1138,11 @@ static int OnGui() {
                         auto prev_point = points[best_idx] - cur_point;
                         auto next_point = points[best_idx + 2] - cur_point;
 
-                        auto len_prev = std::sqrt(ImLengthSqr(prev_point)), len_next = std::sqrt(
-                            ImLengthSqr(next_point));
-
-                        auto dir = next_point * (len_prev / len_next) - prev_point;
-                        dir = dir / std::sqrt(ImLengthSqr(dir));
+                        auto len_prev = std::sqrt(ImLengthSqr(prev_point));
+                        auto len_next = std::sqrt(ImLengthSqr(next_point));
+                        auto dir = (len_next > 1e-6f) ? (next_point * (len_prev / len_next) - prev_point) : ImVec2(1, 0);
+                        auto dir_len = std::sqrt(ImLengthSqr(dir));
+                        dir = (dir_len > 1e-6f) ? (dir / dir_len) : ImVec2(1, 0);
 
                         control_points.insert(control_points.begin() + best_idx, {
                                                   m_pos + (-dir * (len_prev / 3)), m_pos + dir * (len_next / 3)
@@ -1148,11 +1168,16 @@ static int OnGui() {
 
             // Draw the curve
             if (points.size() > 1) {
-                ImPlotSpec bez_spec = active_line_spec;
-                bez_spec.Stride = sizeof(ImPlotPoint);
-                ImPlot::PlotLine("##bez", &params[selected_mode].customCurve.LUT_points[0].x,
-                                 &params[selected_mode].customCurve.LUT_points[0].y,
-                                 (points.size() - 1) * BEZIER_FRAG_SEGMENTS, bez_spec);
+                const size_t expected_lut = (points.size() - 1) * BEZIER_FRAG_SEGMENTS;
+                if (params[selected_mode].customCurve.LUT_points.size() < expected_lut)
+                    params[selected_mode].customCurve.UpdateLUT();
+                if (params[selected_mode].customCurve.LUT_points.size() >= expected_lut) {
+                    ImPlotSpec bez_spec = active_line_spec;
+                    bez_spec.Stride = sizeof(ImPlotPoint);
+                    ImPlot::PlotLine("##bez", &params[selected_mode].customCurve.LUT_points[0].x,
+                                     &params[selected_mode].customCurve.LUT_points[0].y,
+                                     expected_lut, bez_spec);
+                }
 
                 if (show_custom_curve_LUT_points) {
                     ImPlotSpec scatter_point_spec;

@@ -214,11 +214,20 @@ The audit of the GUI found and this port fixes:
   only watched `POLLIN` spun forever after the dialog was done.
 - **Dropped files speak up**: a file that cannot be opened or parsed now
   says so in the GUI instead of only on stderr.
-- **Daemon errors are visible**: with the module absent and the daemon
-  stopped, the status line reads "yeetmoused is not running" (and the
-  launch modal explains), Apply/Save/Reset stay disabled, and a refused
-  apply shows the daemon's reason — which names the offending value —
-  instead of a generic "could not be written".
+- **Daemon errors and backend label clarity**: with the module absent
+  and the daemon stopped, the status line reads "yeetmoused is not
+  running" (and the launch modal explains), Apply/Save/Reset stay
+  disabled, and a refused apply shows the daemon's reason — which names
+  the offending value — instead of a generic "could not be written". When
+  connected, the status pill explicitly shows **Userspace daemon live** vs
+  **Kernel driver live** so you can always see which backend is active.
+- **Custom Curve, LUT, and Import crash hardening**: fixed `ImPlot::DragPoint`
+  null pointer dereferences on optional `out_*` arguments, 2-point
+  `SmoothBezier` vector sizing (`control_points` sizing and `Link Control Points`
+  guards), `lutSize == 1` negative indexing, zero-length segment and
+  `dt == 0` / zero-output `AccelMode_Current` divisions, Custom Curve
+  point removal popup state reset, and `ConfigHelper::ImportAny` empty-line /
+  missing-`=` parsing bounds.
 
 Known remaining limitations, inherent to the GLFW/ImGui stack: the
 clipboard selection is owned by the window on Wayland (copy, close, and
@@ -350,8 +359,13 @@ nanoseconds, pooled over 3 rounds of 10,000 packets per curve.
 
 ## Verification
 
-- `YeetMouseTests`: 141 tests, including the two new ones above.
-- `tests/proofs/run.sh` under CBMC (where CBMC is installed).
+- `YeetMouseTests` (including `TestUserspaceParity`, `TestDaemonIPC`, and
+  GUI curve/config crash regression checks): passes cleanly, including under
+  Clang ASan + UBSan (`-fno-sanitize-recover=all`).
+- `tests/proofs/run.sh` under CBMC 6.11.0 (verified on Ryzen 9 9950X3D):
+  all 6 formal proofs hold with zero failures (`div_defined` 0/35,
+  `mul_guard` 0/16, `pow_guard` 0/75, `accel_lut` 0/3542, `lut_parse`
+  0/3543, `power_constants` 0/3912).
 - `tools/bench/run.sh`: the fork's output equals upstream's and the
   pre-port baseline's on every generated setting at 1000 Hz and 8000 Hz,
   and the userspace pipeline's latency table above.
