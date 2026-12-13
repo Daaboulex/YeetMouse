@@ -16,6 +16,6 @@ driver/config.h
 pkg/build
 .directory
 __pycache__
-tools/bench/build.*
+tools/bench/tmp.*
 .devshell/
 tests/build/
