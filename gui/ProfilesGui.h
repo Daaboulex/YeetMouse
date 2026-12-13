@@ -54,7 +54,8 @@ namespace ProfilesGui {
 
     void DevicesMenu();
 
-    void ProfilePicker(const Parameters &current, const Load &load);
+    void ProfilePicker(const Parameters &current, const Load &load, bool can_save = true,
+                       const std::string &save_block = "");
 
     void ModeProfiles(AccelMode mode, const Load &load);
 

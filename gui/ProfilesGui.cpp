@@ -448,14 +448,23 @@ namespace ProfilesGui {
             }
         }
 
-        void SaveToOtherItems(const Parameters &edited, const Load &load) {
+        void SaveToOtherItems(const Parameters &edited, const Load &load, bool can_save,
+                              const std::string &save_block) {
+            ImGui::BeginDisabled(!can_save);
             if (ImGui::MenuItem("Save as new profile...")) {
                 profile_name[0] = '\0';
                 save_as_problem.clear();
                 confirm_overwrite = false;
                 open_new_profile = true;
             }
-            HoverHint("Save these settings under a new profile name");
+            ImGui::EndDisabled();
+            HoverHint("%s", !can_save && !save_block.empty()
+                                ? save_block.c_str()
+                                : "Save these settings under a new profile name");
+            bool has_other_targets =
+                !EditingDefault() || std::any_of(view.names.begin(), view.names.end(),
+                                                 [&](const std::string &n) { return n != editing_profile; });
+            ImGui::BeginDisabled(!can_save || !has_other_targets);
             if (ImGui::BeginMenu("Save into existing")) {
                 if (!EditingDefault()) {
                     if (ImGui::MenuItem("Default"))
@@ -471,7 +480,11 @@ namespace ProfilesGui {
                 }
                 ImGui::EndMenu();
             }
-            HoverHint("Save the current editor settings into Default or another profile");
+            ImGui::EndDisabled();
+            HoverHint("%s", !can_save && !save_block.empty() ? save_block.c_str()
+                            : !has_other_targets
+                                ? "No other profile exists yet"
+                                : "Save the current editor settings into Default or another profile");
         }
 
         std::string TargetLabel(const std::string &target) {
@@ -777,7 +790,7 @@ namespace ProfilesGui {
     void SaveMenu(const Parameters &edited, const Load &load) {
         if (!ImGui::BeginPopup("SaveMenu"))
             return;
-        SaveToOtherItems(edited, load);
+        SaveToOtherItems(edited, load, true, "");
         ImGui::EndPopup();
     }
 
@@ -1033,7 +1046,7 @@ namespace ProfilesGui {
         }
     }
 
-    void ProfilePicker(const Parameters &current, const Load &load) {
+    void ProfilePicker(const Parameters &current, const Load &load, bool can_save, const std::string &save_block) {
         std::string preview = EditingDefault() ? "Default" : editing_profile;
         if (!EditingDefault() && view.broken.count(editing_profile))
             preview += " (unreadable)";
@@ -1073,7 +1086,7 @@ namespace ProfilesGui {
         ImGui::PopStyleVar();
         HoverHint("Save as new, save into another profile, or delete");
         if (ImGui::BeginPopup("ProfileActions")) {
-            SaveToOtherItems(current, load);
+            SaveToOtherItems(current, load, can_save, save_block);
             if (!EditingDefault()) {
                 ImGui::Separator();
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.65f, 0.20f, 0.20f, 0.85f));

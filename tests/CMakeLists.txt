@@ -76,10 +76,8 @@ target_compile_options(YeetMouseTests PRIVATE -funsigned-char -Wall -Wextra -Wsi
 set_source_files_properties(RawAccelOracle.cpp PROPERTIES
         COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fpermissive;-fno-strict-aliasing>")
 
-target_include_directories(YeetMouseTests PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/..
-        ${CMAKE_CURRENT_SOURCE_DIR}/../gui/External
-)
+target_include_directories(YeetMouseTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_include_directories(YeetMouseTests SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../gui/External)
 
 # The real daemon, for the end-to-end socket tests: the tests start it on a
 # socket in the scratch directory and drive it over the wire.
@@ -134,7 +132,14 @@ target_compile_definitions(YeetMouseGuiTests PRIVATE
 target_compile_options(YeetMouseGuiTests PRIVATE -funsigned-char -Wall -Wextra -Wsign-compare)
 target_include_directories(YeetMouseGuiTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..
-        ${CMAKE_CURRENT_SOURCE_DIR}/../gui
+        ${CMAKE_CURRENT_SOURCE_DIR}/../gui)
+target_include_directories(YeetMouseGuiTests SYSTEM PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../gui/External)
+set_source_files_properties(
+        ../gui/External/ImGui/imgui.cpp
+        ../gui/External/ImGui/imgui_draw.cpp
+        ../gui/External/ImGui/imgui_tables.cpp
+        ../gui/External/ImGui/imgui_widgets.cpp
+        PROPERTIES COMPILE_OPTIONS "-w")
 add_dependencies(YeetMouseGuiTests yeetmoused)
 add_test(NAME YeetMouseGuiTests COMMAND YeetMouseGuiTests)

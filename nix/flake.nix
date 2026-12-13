@@ -28,7 +28,6 @@
       };
     in
     {
-      inherit inputs;
       nixosModules.default = import ./module.nix shortRev;
       overlays.default = overlay;
       packages = eachSystem (

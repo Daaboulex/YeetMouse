@@ -202,7 +202,12 @@ static int OnGui() {
 
         bool change = false;
 
-        ProfilesGui::ProfilePicker(params[selected_mode], load_into_editor);
+        const Parameters &edited_here = params[selected_mode];
+        std::string picker_block = selected_mode == AccelMode_Lut && edited_here.lutSize == 0
+                                       ? "The lookup table is empty: enter its points and press Use table"
+                                       : !functions[selected_mode].isValid ? "These values do not make a valid curve"
+                                                                           : ProfilesGui::Refusal(edited_here).value_or(std::string());
+        ProfilesGui::ProfilePicker(edited_here, load_into_editor, picker_block.empty(), picker_block);
 
         change |= ImGui::Toggle("Use anisotropy", &params[selected_mode].useAnisotropy);
         ImGui::SetItemTooltip("Separate horizontal and vertical sensitivity");
@@ -1284,21 +1289,22 @@ static int OnGui() {
                                : refusal ? *refusal
                                : !functions[selected_mode].isValid ? "These values do not make a valid curve"
                                                                    : std::string();
-    std::string blocked = !ProfilesGui::Unavailable().empty() ? ProfilesGui::Unavailable() : edit_problem;
+    const std::string offline_problem = ProfilesGui::Unavailable();
+    std::string blocked = !offline_problem.empty() ? offline_problem : edit_problem;
     if (ImGui::BeginChild("EndButtons", ImVec2(-1, -status_height), ImGuiChildFlags_FrameStyle)) {
         ImGui::PopStyleColor();
 
         ImGui::SetWindowFontScale(1.2f);
-        auto explain = [&](const char *done) {
-            ProfilesGui::TooltipAbove("%s", !blocked.empty() ? blocked.c_str() : done);
+        auto explain = [&](const char *done, const std::string &blocker) {
+            ProfilesGui::TooltipAbove("%s", !blocker.empty() ? blocker.c_str() : done);
         };
         float third = avail.x / 3 - (ImGui::GetStyle().ItemSpacing.x * 2);
-        auto colored = [](bool active, float hue, const char *label, ImVec2 size) {
-            float saturation = active ? 0.78f : 0;
-            float value = active ? 0.78f : 0.3f;
+        auto colored = [](bool active, float saturation, float value, float hue, const char *label, ImVec2 size) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImColor::HSV(hue, saturation, value).Value);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImColor::HSV(hue, saturation * 0.92f, value * 1.08f).Value);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImColor::HSV(hue, saturation * 0.87f, value * 1.13f).Value);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                                  ImColor::HSV(hue, saturation * 0.92f, std::min(1.0f, value * 1.08f)).Value);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                                  ImColor::HSV(hue, saturation * 0.87f, std::min(1.0f, value * 1.13f)).Value);
             ImGui::BeginDisabled(!active);
             bool pressed = ImGui::Button(label, size);
             ImGui::EndDisabled();
@@ -1306,35 +1312,57 @@ static int OnGui() {
             return pressed;
         };
 
-        bool can_reset = ProfilesGui::Unavailable().empty() && !ProfilesGui::Saved();
-        if (colored(can_reset, 0.975f, "Reset", {third, -1}))
+        bool can_reset = !ProfilesGui::Saved();
+        if (colored(can_reset, can_reset ? 0.78f : 0.0f, can_reset ? 0.78f : 0.30f, 0.975f, "Reset", {third, -1}))
             ProfilesGui::ResetEdited(LoadIntoEditor);
-        ProfilesGui::TooltipAbove("%s", !ProfilesGui::Unavailable().empty() ? ProfilesGui::Unavailable().c_str()
-                                        : can_reset                        ? "Discard edits and reload saved file"
-                                                                           : "Matches saved file");
+        ProfilesGui::TooltipAbove("%s", can_reset ? (!offline_problem.empty()
+                                                         ? "Discard edits and reload saved file (backend offline)"
+                                                         : "Discard edits and reload saved file")
+                                                  : "Matches saved file");
 
         ImGui::SameLine();
 
         bool can_apply = blocked.empty() && !ProfilesGui::Applied();
-        if (colored(can_apply, 0.6f, "Apply", {third, -1}))
+        if (colored(can_apply, can_apply ? 0.78f : 0.0f, can_apply ? 0.78f : 0.30f, 0.6f, "Apply", {third, -1}))
             ProfilesGui::ApplyEdited(edited);
         explain(can_apply ? "Apply to backend without saving to disk"
-                          : "Matches active profile in backend");
+                          : "Matches active profile in backend",
+                blocked);
 
         ImGui::SameLine();
 
-        bool can_save = blocked.empty() && !ProfilesGui::Saved();
-        const float drop_w = ImGui::GetFrameHeight() + 6.0f;
-        const float save_w = std::max(40.0f, ImGui::GetContentRegionAvail().x - drop_w - ImGui::GetStyle().ItemSpacing.x);
-        if (colored(can_save, 0.3f, "Save", {save_w, -1}))
+        bool curve_valid = edit_problem.empty();
+        bool can_save = curve_valid && !ProfilesGui::Saved();
+        const float split_gap = 2.0f;
+        const float drop_w = std::clamp(ImGui::GetContentRegionAvail().y, 34.0f, 44.0f);
+        const float save_w = std::max(40.0f, ImGui::GetContentRegionAvail().x - drop_w - split_gap);
+        if (colored(can_save, can_save ? 0.78f : 0.0f, can_save ? 0.78f : 0.30f, 0.3f, "Save", {save_w, -1}))
             ProfilesGui::SaveEdited(edited);
-        explain(can_save ? "Save to disk and apply to backend" : "No unsaved changes");
+        explain(can_save ? (!offline_problem.empty() ? "Save to disk (backend offline)"
+                                                     : "Save to disk and apply to backend")
+                         : "No unsaved changes",
+                edit_problem);
 
-        ImGui::SameLine();
-        if (colored(blocked.empty(), can_save ? 0.3f : 0.58f, "...##SaveMore", {drop_w, -1}))
+        ImGui::SameLine(0, split_gap);
+        bool open_save_more =
+            colored(curve_valid, can_save ? 0.78f : 0.0f, can_save ? 0.68f : (curve_valid ? 0.36f : 0.30f), 0.3f,
+                    "##SaveMore", {drop_w, -1});
+        {
+            ImVec2 b_min = ImGui::GetItemRectMin();
+            ImVec2 b_max = ImGui::GetItemRectMax();
+            ImVec2 c((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f);
+            float sz = std::min(b_max.x - b_min.x, b_max.y - b_min.y) * 0.16f;
+            ImU32 col = ImGui::GetColorU32(curve_valid ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+            ImVec2 pts[3] = {
+                {c.x - sz, c.y - sz * 0.40f},
+                {c.x, c.y + sz * 0.55f},
+                {c.x + sz, c.y - sz * 0.40f},
+            };
+            ImGui::GetWindowDrawList()->AddPolyline(pts, 3, col, ImDrawFlags_None, 2.0f);
+        }
+        if (open_save_more)
             ProfilesGui::OpenSaveMenu();
-        ProfilesGui::TooltipAbove("%s", !blocked.empty() ? blocked.c_str()
-                                                         : "Save as a new profile or overwrite another profile");
+        explain("Save as a new profile or overwrite another profile", edit_problem);
         ProfilesGui::SaveMenu(edited, LoadIntoEditor);
 
         ImGui::SetWindowFontScale(1.f);
