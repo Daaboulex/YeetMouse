@@ -48,6 +48,8 @@ if(YEETMOUSETESTS_NO_SANITIZE_RECOVER)
     add_link_options(-fno-sanitize-recover=all)
 endif()
 
+enable_testing()
+
 add_executable(YeetMouseTests main.cpp
         TestManager.cpp
         Tests.cpp
@@ -100,3 +102,5 @@ target_link_libraries(yeetmoused PRIVATE ${LIBEVDEV_LINK_LIBRARIES})
 
 add_dependencies(YeetMouseTests yeetmoused)
 target_compile_definitions(YeetMouseTests PRIVATE YEETMOUSED_BIN="$<TARGET_FILE:yeetmoused>")
+# ctest runs the suite like everyone else does.
+add_test(NAME YeetMouseTests COMMAND YeetMouseTests)
