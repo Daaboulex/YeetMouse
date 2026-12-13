@@ -2,6 +2,7 @@
 #include "ConfigHelper.h"
 #include "WindowIcon.h"
 #include "fonts.h"
+#include <chrono>
 #include <cstdio>
 #define GL_SILENCE_DEPRECATION
 #if defined(IMGUI_IMPL_OPENGL_ES2)
@@ -11,6 +12,9 @@
 
 int (*MainOnGui)();
 int RenderFrame();
+
+static bool g_event_seen = true;
+static std::chrono::steady_clock::time_point g_last_render{};
 
 static void glfw_error_callback(int error, const char* description)
 {
@@ -187,6 +191,16 @@ int GUI::Setup(int (*OnGui)())
     //ImGui::StyleColorsLight();
 
     // Setup Platform/Renderer backends
+    g_event_seen = true;
+    glfwSetCursorPosCallback(window, [](GLFWwindow *, double, double) { g_event_seen = true; });
+    glfwSetMouseButtonCallback(window, [](GLFWwindow *, int, int, int) { g_event_seen = true; });
+    glfwSetScrollCallback(window, [](GLFWwindow *, double, double) { g_event_seen = true; });
+    glfwSetKeyCallback(window, [](GLFWwindow *, int, int, int, int) { g_event_seen = true; });
+    glfwSetCharCallback(window, [](GLFWwindow *, unsigned int) { g_event_seen = true; });
+    glfwSetCursorEnterCallback(window, [](GLFWwindow *, int) { g_event_seen = true; });
+    glfwSetWindowFocusCallback(window, [](GLFWwindow *, int) { g_event_seen = true; });
+    glfwSetWindowSizeCallback(window, [](GLFWwindow *, int, int) { g_event_seen = true; });
+    glfwSetWindowRefreshCallback(window, [](GLFWwindow *) { g_event_seen = true; });
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
@@ -229,17 +243,30 @@ void GUI::ShutDown() {
     glfwTerminate();
 }
 
-int GUI::RenderFrame(double wait_seconds)
+void GUI::Wake()
+{
+    g_event_seen = true;
+}
+
+int GUI::RenderFrame(bool idle)
 {
     if(glfwWindowShouldClose(window))
         return 1;
 
-    // Sleep cleanly on idle frames so hovering/static windows consume near-zero CPU/GPU,
-    // while waking immediately on any input event.
-    if (wait_seconds > 0.0)
-        glfwWaitEventsTimeout(wait_seconds);
-    else
+    // Sleep on idle frames and ignore compositor frame-done wakeups unless real input arrived
+    // or the periodic background refresh interval elapsed.
+    if (idle) {
+        g_event_seen = false;
+        glfwWaitEventsTimeout(0.2);
+        auto now = std::chrono::steady_clock::now();
+        if (!g_event_seen && !glfwWindowShouldClose(window) &&
+            now - g_last_render < std::chrono::milliseconds(250)) {
+            return 0;
+        }
+    } else {
         glfwPollEvents();
+    }
+    g_last_render = std::chrono::steady_clock::now();
 
     // Start the Dear ImGui frame
     ImGui_ImplOpenGL3_NewFrame();

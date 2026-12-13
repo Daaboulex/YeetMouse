@@ -1432,6 +1432,8 @@ void LoadIntoEditor(const Parameters &imported) {
 }
 
 void DroppedFilesCallback(GLFWwindow* /*window*/, int path_count, const char* paths[]) {
+    GUI::Wake();
+    g_active_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     if (path_count < 1)
         return;
 
@@ -1512,12 +1514,13 @@ int main() {
             break;
         if (g_want_raise) {
             g_want_raise = 0;
+            GUI::Wake();
             g_active_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
             glfwRestoreWindow(GUI::window);
             glfwFocusWindow(GUI::window);
         }
-        double wait_s = (std::chrono::steady_clock::now() < g_active_until) ? 0.0 : 0.1;
-        if (GUI::RenderFrame(wait_s))
+        bool idle = std::chrono::steady_clock::now() >= g_active_until;
+        if (GUI::RenderFrame(idle))
             break;
     }
 
