@@ -15,8 +15,11 @@
 #include <random>
 #include <sstream>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/file.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -4118,17 +4121,36 @@ bool Tests::TestUserspaceParity() {
 bool Tests::TestDaemonIPC() {
     TestSupervisor supervisor{"Daemon IPC"};
     std::string socket = std::string(SCRATCH_DIR) + "/yeetmouse-ipc-test.sock";
+    std::string notify_path = std::string(SCRATCH_DIR) + "/yeetmouse-notify.sock";
 
     std::filesystem::create_directories(SCRATCH_DIR);
     unlink(socket.c_str());
+    unlink(notify_path.c_str());
+
+    int notify_fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un notify_addr {};
+    notify_addr.sun_family = AF_UNIX;
+    if (notify_fd >= 0 && notify_path.size() < sizeof(notify_addr.sun_path)) {
+        std::memcpy(notify_addr.sun_path, notify_path.c_str(), notify_path.size() + 1);
+        if (bind(notify_fd, reinterpret_cast<struct sockaddr *>(&notify_addr), sizeof(notify_addr)) < 0) {
+            close(notify_fd);
+            notify_fd = -1;
+        }
+    }
 
     pid_t daemon = fork();
 
     if (daemon < 0) {
+        if (notify_fd >= 0)
+            close(notify_fd);
         fprintf(stderr, "cannot start the daemon: %s\n", std::strerror(errno));
         return false;
     }
     if (daemon == 0) {
+        if (notify_fd >= 0) {
+            close(notify_fd);
+            setenv("NOTIFY_SOCKET", notify_path.c_str(), 1);
+        }
         int log_fd = open((std::string(SCRATCH_DIR) + "/yeetmoused-test.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
 
         if (log_fd >= 0) {
@@ -4155,6 +4177,16 @@ bool Tests::TestDaemonIPC() {
         supervisor.Validate(up);
         if (!up)
             throw Profiles::Refused("the daemon never created its socket");
+
+        if (notify_fd >= 0) {
+            struct pollfd pfd {notify_fd, POLLIN, 0};
+            char nbuf[64] = {};
+            ssize_t nread = poll(&pfd, 1, 2000) > 0 ? recv(notify_fd, nbuf, sizeof(nbuf) - 1, 0) : -1;
+            close(notify_fd);
+            notify_fd = -1;
+            unlink(notify_path.c_str());
+            supervisor.Validate(nread > 0 && std::string(nbuf, static_cast<size_t>(nread)).find("READY=1") != std::string::npos);
+        }
 
         /* PING answers, and the status parses with the very code the GUI and
          * yeetmousectl use. */
@@ -4276,6 +4308,10 @@ bool Tests::TestDaemonIPC() {
         ;
     supervisor.Validate(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     unlink(socket.c_str());
+    if (notify_fd >= 0) {
+        close(notify_fd);
+        unlink(notify_path.c_str());
+    }
 
     return supervisor.GetResult();
 }

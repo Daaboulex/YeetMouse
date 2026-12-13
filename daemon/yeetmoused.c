@@ -22,6 +22,7 @@
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -546,6 +547,36 @@ static void rescan_mice(void) {
     yeetmouse_devices_udev_rules();
 }
 
+static void notify_systemd_ready(void) {
+    const char *path = getenv("NOTIFY_SOCKET");
+    struct sockaddr_un addr;
+    size_t len;
+    int fd;
+
+    if (!path || path[0] == '\0')
+        return;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    len = strlen(path);
+    if (path[0] == '@') {
+        if (len >= sizeof(addr.sun_path))
+            return;
+        memcpy(addr.sun_path, path, len);
+        addr.sun_path[0] = '\0';
+        len = offsetof(struct sockaddr_un, sun_path) + len;
+    } else {
+        if (len >= sizeof(addr.sun_path))
+            return;
+        memcpy(addr.sun_path, path, len + 1);
+        len = offsetof(struct sockaddr_un, sun_path) + len + 1;
+    }
+    fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return;
+    (void) sendto(fd, "READY=1\n", 8, MSG_NOSIGNAL, (struct sockaddr *) &addr, (socklen_t) len);
+    close(fd);
+}
+
 int main(int argc, char **argv) {
     const char *socket_path = NULL;
     int i;
@@ -632,6 +663,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     yeetmouse_log("listening on %s", socket_path);
+    notify_systemd_ready();
 
     for (;;) {
         struct pollfd polls[MAX_POLLS];

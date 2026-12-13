@@ -785,13 +785,14 @@ in
         '';
       systemd.services.yeetmoused = mkIf (cfg.backend == "userspace") {
         description = "YeetMouse userspace acceleration daemon";
+        wantedBy = [ "multi-user.target" ];
         after = [
           "systemd-udevd.service"
           "systemd-modules-load.service"
         ];
         wants = [ "dev-uinput.device" ];
         serviceConfig = {
-          Type = "simple";
+          Type = "notify";
           ExecStart = "${yeetmouse}/bin/yeetmoused --socket /run/yeetmouse.sock";
           Restart = "on-failure";
           RestartSec = "1s";
@@ -799,8 +800,11 @@ in
       };
       systemd.services.yeetmouse = {
         description = "Apply YeetMouse configuration, profiles and devices";
+        wantedBy = optionals (cfg.backend == "userspace") [ "multi-user.target" ];
         bindsTo = optionals kernelBackend [ "dev-yeetmouse.device" ];
-        after = [ "dev-yeetmouse.device" ] ++ optionals (cfg.backend == "userspace") [ "yeetmoused.service" ];
+        after =
+          optionals kernelBackend [ "dev-yeetmouse.device" ]
+          ++ optionals (cfg.backend == "userspace") [ "yeetmoused.service" ];
         requires = optionals (cfg.backend == "userspace") [ "yeetmoused.service" ];
         serviceConfig = {
           Type = "oneshot";

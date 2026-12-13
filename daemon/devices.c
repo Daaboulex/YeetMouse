@@ -476,7 +476,13 @@ int yeetmouse_devices_mice(struct yeetcore_mouse *mice, int max) {
 }
 
 static bool udev_writable(void) {
-    return access("/run/udev/rules.d", W_OK | X_OK) == 0;
+    if (access("/run/udev/rules.d", W_OK | X_OK) == 0)
+        return true;
+    if (errno == ENOENT && access("/run/udev", W_OK | X_OK) == 0) {
+        if (mkdir("/run/udev/rules.d", 0755) == 0 || errno == EEXIST)
+            return access("/run/udev/rules.d", W_OK | X_OK) == 0;
+    }
+    return false;
 }
 
 static void udev_trigger(const char *node) {
