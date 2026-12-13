@@ -179,9 +179,12 @@ namespace Profiles {
                 try {
                     return shared->Request(command, payload, length, reply);
                 } catch (const Refused &refused) {
-                    if (refused.code == ENOENT)
-                        throw; /* the socket is gone entirely; do not hammer it */
-                    shared = std::make_unique<Connection>(); /* the daemon restarted */
+                    /* A missing or refused socket means the daemon is not
+                     * running; only a connection that broke mid-flight is
+                     * worth one reconnect. */
+                    if (refused.code == ENOENT || refused.code == ECONNREFUSED)
+                        throw;
+                    shared = std::make_unique<Connection>();
                     return shared->Request(command, payload, length, reply);
                 }
             }
@@ -206,7 +209,8 @@ namespace Profiles {
                 throw Refused("yeetmoused is not running: no socket in YEETMOUSE_SOCKET, "
                               "$XDG_RUNTIME_DIR/yeetmouse.sock or /run/yeetmouse.sock",
                               ENOENT);
-            /* A service starting up may not have created its socket yet. */
+            /* A service starting up may not have created its socket yet; a
+             * second is far more than the gap between the two units. */
             for (int attempt = 0;; attempt++) {
                 fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
                 if (fd < 0)
@@ -221,7 +225,7 @@ namespace Profiles {
 
                 close(fd);
                 fd = -1;
-                if (attempt >= 20)
+                if (attempt >= 10)
                     throw Refused("cannot talk to yeetmoused on " + path + ": " + std::strerror(error), error);
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
