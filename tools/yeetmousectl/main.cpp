@@ -42,6 +42,10 @@ static std::optional<std::string> MakeDefaultLive(Parameters params, const std::
         return file + " is refused: " + *refusal;
     if (params.SaveAll())
         return std::nullopt;
+    /* The daemon names the offending value in its refusal; the module's
+     * sysfs writes fail silently and are diagnosed through the status. */
+    if (auto problem = Profiles::Daemon::ConsumeProblem())
+        return file + " was not applied: " + *problem;
     try {
         Profiles::LiveStatus status = Profiles::DriverStatus();
         if (status.defaultRefused)
