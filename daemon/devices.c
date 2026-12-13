@@ -105,16 +105,16 @@ static bool read_id_file(const char *path, unsigned *value) {
  * device itself, the way driver.c's trace_device_path does for wireless
  * mice paired through a receiver. */
 static void trace_parents(const char *node, const struct input_id *id, bool *hid, struct yeetmouse_device *device) {
-    char link[PATH_MAX], path[PATH_MAX], parent[PATH_MAX], subsystem[PATH_MAX];
+    char link[PATH_MAX + 32], path[PATH_MAX], parent[PATH_MAX], subsystem[PATH_MAX];
     const char *base = strrchr(node, '/');
 
     base = base ? base + 1 : node;
-    snprintf(link, sizeof(link), "/sys/class/input/%s/device", base);
+    snprintf(link, sizeof(link), "/sys/class/input/%.255s/device", base);
     if (realpath(link, path) == NULL)
         return;
     for (int depth = 0; depth < 8; depth++) {
         unsigned vendor = 0, product = 0;
-        char vfile[PATH_MAX], pfile[PATH_MAX];
+        char vfile[PATH_MAX + 32], pfile[PATH_MAX + 32];
 
         snprintf(link, sizeof(link), "%s/subsystem", path);
         if (realpath(link, subsystem) != NULL && strcmp(subsystem, "/sys/bus/hid") == 0)
@@ -211,7 +211,7 @@ static bool create_mirror(struct yeetmouse_device *device, char *problem, size_t
         snprintf(problem, problem_size, "cannot open /dev/uinput: %s", strerror(errno));
         return false;
     }
-    snprintf(setup.name, sizeof(setup.name), "%s", device->name);
+    snprintf(setup.name, sizeof(setup.name), "%.*s", (int) sizeof(setup.name) - 1, device->name);
     mirror_bits(device->dev, fd);
     if (ioctl(fd, UI_DEV_SETUP, &setup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
         snprintf(problem, problem_size, "cannot create the mirror: %s", strerror(errno));
@@ -387,7 +387,7 @@ void yeetmouse_devices_rescan(void) {
 
     while ((entry = readdir(dir)) != NULL) {
         const char *name = entry->d_name;
-        char node[64];
+        char node[sizeof("/dev/input/") + NAME_MAX];
         size_t length;
 
         if (strncmp(name, "event", 5) != 0)

@@ -806,6 +806,7 @@ in
           optionals kernelBackend [ "dev-yeetmouse.device" ]
           ++ optionals (cfg.backend == "userspace") [ "yeetmoused.service" ];
         requires = optionals (cfg.backend == "userspace") [ "yeetmoused.service" ];
+        environment.YEETMOUSE_BACKEND = cfg.backend;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;

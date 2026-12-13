@@ -12,8 +12,6 @@
 #include "CustomCurve.h"
 #include "../shared_definitions.h"
 
-#define YEETMOUSE_PARAMS_DIR "/sys/module/yeetmouse/parameters/"
-
 #define MAX_LUT_ARRAY_SIZE 257  // THIS NEEDS TO BE THE SAME AS IN THE DRIVER CODE
 #define MAX_LUT_BUF_LEN 4096
 #define DRIVER_DECIMALS 10

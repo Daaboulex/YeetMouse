@@ -15,6 +15,9 @@
 #include "RawAccel.h"
 
 namespace Profiles {
+    namespace Backend {
+        class ClaimHandle;
+    }
 #ifdef YEETMOUSE_TEST_PATHS
     inline std::filesystem::path Root = "/etc/yeetmouse";
     inline const char *const DevicePath = "/dev/yeetmouse";
@@ -306,8 +309,7 @@ namespace Profiles {
         GameClaim &operator=(const GameClaim &) = delete;
 
     private:
-        int fd;
-        std::unique_ptr<Daemon::Connection> connection;
+        std::unique_ptr<Backend::ClaimHandle> handle;
     };
 }
 

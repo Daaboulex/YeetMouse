@@ -4,7 +4,7 @@ CXXFLAGS = -std=c++17 -I . -isystem External -MMD -MP
 
 # ImPlot has few of these
 IMGUIFLAGS = -Wformat=0 -Wno-format-security
-WARNFLAGS = -Wall -Wextra -pedantic -Wnon-virtual-dtor -Woverloaded-virtual -Wmisleading-indentation -Wformat=2 -Wextra-semi -Wzero-as-null-pointer-constant -Winit-self -Wmissing-declarations -Wdeprecated -Wcast-qual -Wcast-align -Wctor-dtor-privacy -Wno-sign-compare -Wno-unused-parameter
+WARNFLAGS = -Wall -Wextra -pedantic -Wnon-virtual-dtor -Woverloaded-virtual -Wmisleading-indentation -Wformat=2 -Wextra-semi -Wzero-as-null-pointer-constant -Winit-self -Wmissing-declarations -Wdeprecated -Wcast-qual -Wcast-align -Wctor-dtor-privacy
 
 ifeq (g++, $(CXX))
     WARNFLAGS += -Wduplicated-cond -Wduplicated-branches -Wuseless-cast -Wlogical-op
@@ -25,7 +25,7 @@ GLFW_LIBS := $(shell $(PKG_CONFIG) --libs glfw3 2>/dev/null)
 OPENGL_LIBS := -lGL -ldl
 
 # Define the source files
-SOURCES = main.cpp gui.cpp DriverHelper.cpp ImGuiExtensions.cpp FunctionHelper.cpp CustomCurve.cpp ConfigHelper.cpp RawAccel.cpp Profiles.cpp ProfilesGui.cpp $(wildcard External/ImGui/*.cpp) $(wildcard gui/lib/*.cpp)
+SOURCES = main.cpp gui.cpp DriverBackend.cpp DriverHelper.cpp ImGuiExtensions.cpp FunctionHelper.cpp CustomCurve.cpp ConfigHelper.cpp RawAccel.cpp Profiles.cpp ProfilesGui.cpp $(wildcard External/ImGui/*.cpp) $(wildcard gui/lib/*.cpp)
 
 # Define the object files
 OBJECTS = $(patsubst %.cpp, %.o, $(SOURCES)) driver_accel_modes.o driver_profile_table.o
@@ -59,7 +59,7 @@ $(TARGET): $(OBJECTS)
 	$(CXX) $(CXXFLAGS) $(DRIVERFLAGS) $(GLFW_CFLAGS) $(OPTIMIZATION_FLAGS) $(WARNFLAGS) -c $< -o $@
 
 driver_%.o: ../driver/%.c
-	$(CC) $(DRIVERFLAGS) -funsigned-char $(OPTIMIZATION_FLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(DRIVERFLAGS) -Wall -Wextra -Wsign-compare -funsigned-char $(OPTIMIZATION_FLAGS) -MMD -MP -c $< -o $@
 
 # Rule to build the object files for ImGui source files
 External/ImGui/%.o: External/ImGui/%.cpp

@@ -1,6 +1,6 @@
 #include "ImGuiExtensions.h"
 
-bool ImGui::ModeSelectable(const char *label, bool is_selected, ImGuiSelectableFlags flags, const ImVec2 &size) {
+bool ImGui::ModeSelectable(const char *label, bool is_selected, ImGuiSelectableFlags, const ImVec2 &size) {
     PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(20, 24));
     PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.5);
     if (!is_selected)

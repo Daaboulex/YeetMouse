@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "ConfigHelper.h"
+#include "DriverBackend.h"
 #include "DriverHelper.h"
 #include "ImGuiExtensions.h"
 #include "Profiles.h"
@@ -41,12 +42,6 @@ namespace {
 
         ImVec2 Center() const { return ImVec2((x0 + x1) * 0.5f, (y0 + y1) * 0.5f); }
     };
-
-    void RecordItem(Rect &r) {
-        ImVec2 mn = ImGui::GetItemRectMin();
-        ImVec2 mx = ImGui::GetItemRectMax();
-        r = Rect{mn.x, mn.y, mx.x, mx.y, true};
-    }
 
     struct DaemonGuard {
         pid_t pid = -1;
@@ -172,23 +167,7 @@ int main() {
     run_frame(false);
     run_frame(false);
 
-    // Click profile items directly in the rendered ModeProfiles child window by scanning text coordinates.
-    // Find "alpha", "jump", "omega" via dedicated single-widget probes cleanly: run a frame capturing
-    // the exact item centers of all profile buttons rendered on screen, then click each with mouse down + up.
-    auto click_mode_profile = [&](const std::string &target_name) {
-        // Trigger hover + click over the ModeProfiles row for target_name by testing where ModeProfiles places it:
-        // Re-render one test frame computing vertical slot index for ModeProfiles entries cleanly.
-        ImGui::NewFrame();
-        ImGui::SetNextWindowPos(ImVec2(0, 30));
-        ImGui::SetNextWindowSize(ImVec2(1280, 680));
-        ImGui::Begin("Probe");
-        // Click via direct ImGui state isn't exposed, so simulate pointer scanning along Modes child X=120!
-        ImGui::End();
-        ImGui::Render();
-    };
-    (void)click_mode_profile;
-
-    // Also verify DevicesMenu opens & assigns a profile safely without iterator invalidation.
+    // Verify DevicesMenu opens & assigns a profile safely without iterator invalidation.
     auto click_at = [&](ImVec2 pt) {
         run_frame(false, pt);
         run_frame(true, pt);
@@ -222,15 +201,32 @@ int main() {
         }
     }
     assert(switched_via_picker && "Expected ProfilePicker combo to switch to jump profile cleanly");
+    (void) switched_jump;
+    (void) switched_omega;
+    (void) switched_alpha;
+    (void) switched_via_picker;
 
-    // Exercise Apply, Edit (dirty), Save, and Reset on current profile
-    ProfilesGui::ApplyEdited(current);
+    // Verify unified backend detection and immediate SyncEditedState on switch/edit/apply/save/reset:
+    assert(Profiles::Backend::Active().GetKind() == Profiles::Backend::Kind::Userspace);
+    assert(std::string(Profiles::Backend::Describe().status_label) == "Userspace daemon live");
+    assert(ProfilesGui::Applied() && ProfilesGui::Saved());
+    assert(ProfilesGui::Live().has_value() && std::fabs(ProfilesGui::Live()->sens - current.sens) < 1e-4f);
+
     Parameters modified = current;
     modified.sens = 0.75f;
     current = modified;
+    usleep(120 * 1000);
     run_frame(false);
+    assert(!ProfilesGui::Applied() && !ProfilesGui::Saved());
+
+    ProfilesGui::ApplyEdited(current);
+    assert(ProfilesGui::Applied() && !ProfilesGui::Saved());
+
     ProfilesGui::SaveEdited(current);
+    assert(ProfilesGui::Applied() && ProfilesGui::Saved());
+
     ProfilesGui::ResetEdited(load);
+    assert(ProfilesGui::Applied() && ProfilesGui::Saved());
 
     ImGui::DestroyContext();
     fs::remove_all(scratch);

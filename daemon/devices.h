@@ -32,8 +32,8 @@ struct yeetmouse_device {
     int fd;                          /* the physical device, grabbed */
     struct libevdev *dev;            /* parsed capabilities of the physical device */
     int uinput_fd;                   /* the mirror; closing it destroys the mirror */
-    char node[64];                   /* /dev/input/eventN of the physical device */
-    char virtual_node[64];           /* /dev/input/eventM of the mirror, when known */
+    char node[320];                  /* /dev/input/eventN of the physical device */
+    char virtual_node[320];          /* /dev/input/eventM of the mirror, when known */
     struct input_id id;
     bool through_receiver;
     __u16 receiver_vendor, receiver_product;

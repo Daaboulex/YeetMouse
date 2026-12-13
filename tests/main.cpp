@@ -10,7 +10,7 @@ int main() {
     auto basic_test_res = Tests::TestAllBasic();
 
     int bad_sum = 0;
-    for (int i = 0; i < basic_test_res.size(); i++) {
+    for (size_t i = 0; i < basic_test_res.size(); i++) {
         if (!basic_test_res[i]) {
             fprintf(stderr, "Test failed for '%s' mode\n", AccelMode2String(static_cast<AccelMode>(i)).c_str());
             bad_sum++;

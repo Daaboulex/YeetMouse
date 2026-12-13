@@ -57,6 +57,7 @@ add_executable(YeetMouseTests main.cpp
         ../gui/FunctionHelper.cpp
         ../gui/RawAccel.cpp
         ../gui/ConfigHelper.cpp
+        ../gui/DriverBackend.cpp
         ../gui/DriverHelper.cpp
         ../gui/CustomCurve.cpp
         ../driver/profile_table.c
@@ -70,7 +71,7 @@ add_executable(YeetMouseTests main.cpp
 target_compile_definitions(YeetMouseTests PRIVATE TEST_ENV FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
         SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}/scratch")
 
-target_compile_options(YeetMouseTests PRIVATE -funsigned-char)
+target_compile_options(YeetMouseTests PRIVATE -funsigned-char -Wall -Wextra -Wsign-compare)
 
 set_source_files_properties(RawAccelOracle.cpp PROPERTIES
         COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fpermissive;-fno-strict-aliasing>")
@@ -96,7 +97,7 @@ add_executable(yeetmoused
         ../driver/accel_modes.c)
 
 target_compile_definitions(yeetmoused PRIVATE YEETMOUSE_VERSION="test")
-target_compile_options(yeetmoused PRIVATE -funsigned-char)
+target_compile_options(yeetmoused PRIVATE -funsigned-char -Wall -Wextra -Wsign-compare)
 target_include_directories(yeetmoused PRIVATE ${LIBEVDEV_INCLUDE_DIRS})
 target_link_libraries(yeetmoused PRIVATE ${LIBEVDEV_LINK_LIBRARIES})
 
@@ -110,6 +111,7 @@ add_executable(YeetMouseGuiTests
         ../gui/ProfilesGui.cpp
         ../gui/Profiles.cpp
         ../gui/ConfigHelper.cpp
+        ../gui/DriverBackend.cpp
         ../gui/DriverHelper.cpp
         ../gui/FunctionHelper.cpp
         ../gui/CustomCurve.cpp
@@ -129,7 +131,7 @@ target_compile_definitions(YeetMouseGuiTests PRIVATE
         YEETMOUSE_TEST_PATHS
         SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}/scratch"
         YEETMOUSED_BIN="$<TARGET_FILE:yeetmoused>")
-target_compile_options(YeetMouseGuiTests PRIVATE -funsigned-char)
+target_compile_options(YeetMouseGuiTests PRIVATE -funsigned-char -Wall -Wextra -Wsign-compare)
 target_include_directories(YeetMouseGuiTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../gui

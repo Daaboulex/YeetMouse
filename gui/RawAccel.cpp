@@ -559,8 +559,13 @@ namespace RawAccel {
                 case Mode::Lut:
                     MapLut(args, out);
                     break;
-                default:
-                    Require(false, std::string("the ") + ModeNames[static_cast<int>(args.mode)] + " mode");
+                default: {
+                    int modeIdx = static_cast<int>(args.mode);
+                    const char *modeName = (modeIdx >= 0 && static_cast<std::size_t>(modeIdx) < sizeof(ModeNames) / sizeof(ModeNames[0]))
+                        ? ModeNames[modeIdx]
+                        : "unknown";
+                    Require(false, std::string("the ") + modeName + " mode");
+                }
             }
         }
     }

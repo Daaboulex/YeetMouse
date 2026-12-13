@@ -325,7 +325,7 @@ static const char *update_curve_constants(struct accel_curve *c) {
         }
 
         // Check if LUT_x is sorted
-        for (int i = 1; i < c->lut_size; i++) {
+        for (__u32 i = 1; i < c->lut_size; i++) {
             if (c->lut_x[i - 1] > c->lut_x[i]) {
                 c->mode = AccelMode_Current;
                 problem = "The lookup table's speeds must rise";
@@ -672,7 +672,7 @@ FP_LONG accel_lut(const struct accel_curve *c, FP_LONG speed) {
             iter++;
         }
 
-        int index = MIN(best_point-1, c->lut_size-2);
+        int index = MIN(best_point - 1, (int)(c->lut_size - 2));
 
         FP_LONG p = c->lut_y[index];
         FP_LONG p1 = c->lut_y[index + 1];

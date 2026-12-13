@@ -305,7 +305,7 @@ static void handle_claim(struct connection *conn, const char *payload, __u32 len
 }
 
 static void handle_get_param(struct connection *conn, const char *payload, __u32 length) {
-    char problem[80];
+    char problem[128];
     int index;
 
     if (length == 0 || payload[length - 1] != '\0') {
@@ -326,7 +326,7 @@ static void handle_get_param(struct connection *conn, const char *payload, __u32
 static void handle_set_param(struct connection *conn, const char *payload, __u32 length) {
     const char *end = memchr(payload, '\0', length);
     const char *value;
-    char problem[80];
+    char problem[128];
     int index, error;
 
     if (!end || payload[length - 1] != '\0') {

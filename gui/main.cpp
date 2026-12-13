@@ -67,13 +67,16 @@ static int OnGui() {
 
     ProfilesGui::Frame(params[selected_mode]);
     static unsigned shown_live = ~0u;
-    if (ProfilesGui::LiveVersion() != shown_live) {
-        shown_live = ProfilesGui::LiveVersion();
-        if (ProfilesGui::Live()) {
-            params[0] = *ProfilesGui::Live();
-            RecacheMode(0);
+    auto sync_live = [&]() {
+        if (ProfilesGui::LiveVersion() != shown_live) {
+            shown_live = ProfilesGui::LiveVersion();
+            if (ProfilesGui::Live()) {
+                params[0] = *ProfilesGui::Live();
+                RecacheMode(0);
+            }
         }
-    }
+    };
+    sync_live();
     bool live_known = ProfilesGui::Live().has_value();
 
     if (ImGui::BeginMainMenuBar()) {
@@ -162,7 +165,10 @@ static int OnGui() {
     ImGui::SetNextWindowSizeConstraints({220, -1}, {420, FLT_MAX});
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.1f, 0.1f, 0.1f, 1.0f));
     if (ImGui::BeginChild("Parameters", ImVec2(220, -status_height), ImGuiChildFlags_FrameStyle | ImGuiChildFlags_ResizeX)) {
-        auto avail = ImGui::GetContentRegionAvail();
+        sync_live();
+    live_known = ProfilesGui::Live().has_value();
+
+    auto avail = ImGui::GetContentRegionAvail();
         ImGui::PopStyleColor();
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {10, 10});
@@ -456,12 +462,12 @@ static int OnGui() {
                 auto &control_points = params[selected_mode].customCurve.control_points;
 
                 ImGui::Unindent();
-                for (int i = 0; i < points.size(); ++i) {
+                for (size_t i = 0; i < points.size(); ++i) {
                     float p_min = i > 0 ? points[i - 1].x + CURVE_POINTS_MARGIN : 0;
-                    float p_max = i < points.size() - 1 ? points[i + 1].x - CURVE_POINTS_MARGIN : 1000;
+                    float p_max = i + 1 < points.size() ? points[i + 1].x - CURVE_POINTS_MARGIN : 1000;
                     auto &p = points[i];
-                    ImGui::PushID(i);
-                    bool point_open = ImGui::TreeNode("CrvPnt", "Point %d", i);
+                    ImGui::PushID(static_cast<int>(i));
+                    bool point_open = ImGui::TreeNode("CrvPnt", "Point %zu", i);
                     ImGui::SetItemTooltip("Expand to edit this point");
                     if (point_open) {
                         auto p_before = p;
@@ -487,7 +493,7 @@ static int OnGui() {
                             // Apply the Bezier point drag to it's control points
                             if (i == 0) {
                                 control_points[0][0] += drag;
-                            } else if (i == points.size() - 1) {
+                            } else if (i + 1 == points.size()) {
                                 control_points[i - 1][1] += drag;
                             } else {
                                 control_points[i][0] += drag;
@@ -496,12 +502,12 @@ static int OnGui() {
                         }
                         if (points.size() > 1) {
                             ImGui::Separator();
-                            for (int j = (i == points.size() - 1 || i == 0) ? 0 : 1; j >= 0; j--) {
-                                ImGui::PushID(j);
+                            for (size_t j = (i + 1 == points.size() || i == 0) ? 0 : 1;; j--) {
+                                ImGui::PushID(static_cast<int>(j));
                                 ImGui::BeginGroup();
                                 ImGui::PushMultiItemsWidths(2, ImGui::GetContentRegionAvail().x);
-                                auto &p1 = control_points[i == points.size() - 1 ? (i - 1) : (i - j)][
-                                    i == 0 ? 0 : i == points.size() - 1 ? 1 : j];
+                                auto &p1 = control_points[i + 1 == points.size() ? (i - 1) : (i - j)][
+                                    i == 0 ? 0 : i + 1 == points.size() ? 1 : j];
                                 // p.x = std::clamp(p.x, i > 0 ? points[i-1].x + 0.5f : 0, i < points.size() - 1 ? points[i+1].x - 0.5f : 1000);
                                 change |= ImGui::DragFloat("##pos2x", &p1.x, 0.5, p_min, p_max, "%.3f x");
                                 ImGui::SetItemTooltip("The handle's speed");
@@ -514,6 +520,8 @@ static int OnGui() {
                                 ImGui::PopItemWidth();
                                 ImGui::EndGroup();
                                 ImGui::PopID();
+                                if (j == 0)
+                                    break;
                             }
                         }
                         ImGui::TreePop();
@@ -585,7 +593,10 @@ static int OnGui() {
     if (ImGui::BeginChild("PlotParameters",
                           ImVec2(-1, (ImGui::GetFrameHeightWithSpacing()) * 1 + ImGui::GetStyle().FramePadding.y),
                           ImGuiChildFlags_FrameStyle)) {
-        auto avail = ImGui::GetContentRegionAvail();
+        sync_live();
+    live_known = ProfilesGui::Live().has_value();
+
+    auto avail = ImGui::GetContentRegionAvail();
         ImGui::PopStyleColor();
         ImGui::PushItemWidth(avail.x);
 #ifdef USE_INPUT_DRAG
@@ -599,6 +610,9 @@ static int OnGui() {
         ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
     ImGui::EndChild();
+
+    sync_live();
+    live_known = ProfilesGui::Live().has_value();
 
     auto avail = ImGui::GetContentRegionAvail();
 
@@ -693,9 +707,9 @@ static int OnGui() {
 
             if (!points.empty()) {
                 // Draw lines between control and Bezier points
-                if (show_custom_curve_control_points && control_points.size() >= points.size() - 1) {
+                if (show_custom_curve_control_points && control_points.size() + 1 >= points.size()) {
                     ImPlot::PushPlotClipRect();
-                    for (int i = 0; i < points.size() - 1; ++i) {
+                    for (size_t i = 0; i + 1 < points.size(); ++i) {
                         // If none of the control points are enabled,
                         // there is nothing to draw, so skip this iteration.
                         if (!control_points[i][0].enabled &&
@@ -718,17 +732,17 @@ static int OnGui() {
                 }
 
                 // Draw Bezier points
-                for (int i = 0; i < points.size(); ++i) {
+                for (size_t i = 0; i < points.size(); ++i) {
                     auto &p = points[i];
                     float p_min = i > 0 ? points[i - 1].x + 0.5f : 0;
-                    float p_max = i < points.size() - 1 ? points[i + 1].x - 0.5f : 1000;
+                    float p_max = i + 1 < points.size() ? points[i + 1].x - 0.5f : 1000;
                     // char _buf[12];
                     // sprintf(_buf, "P%i", i);
                     // ImPlot::PlotText(_buf, p.x, p.y);
                     // unique even id
-                    ImGui::PushID(i * 1512 + 22);
-                    modified |= ImPlot::DragPoint(i * 2, &p.x, &p.y, ImVec4(0, 0.9f, 0, 1), 4, ImPlotDragToolFlags_None,
-                                                  &is_pressed, &is_hovered, &is_held);
+                    ImGui::PushID(static_cast<int>(i) * 1512 + 22);
+                    modified |= ImPlot::DragPoint(static_cast<int>(i) * 2, &p.x, &p.y, ImVec4(0, 0.9f, 0, 1), 4,
+                                                  ImPlotDragToolFlags_None, &is_pressed, &is_hovered, &is_held);
                     if (is_hovered && !is_held)
                         ImGui::SetTooltip("Drag to move; right-click for options");
                     is_interacting_with_points |= is_pressed || is_held || is_hovered;
@@ -739,11 +753,11 @@ static int OnGui() {
                     }
 
                     if (is_hovered)
-                        hovered_point = i;
+                        hovered_point = static_cast<int>(i);
 
                     if (is_held)
-                        held_point = i;
-                    else if (held_point == i)
+                        held_point = static_cast<int>(i);
+                    else if (held_point == static_cast<int>(i))
                         held_point = -1;
 
                     auto old_cursor_pos = ImGui::GetCursorPos();
@@ -755,8 +769,8 @@ static int OnGui() {
                     ImGui::SetCursorPos(old_cursor_pos);
 
                     if (ImGui::BeginPopupContextItem()) {
-                        char buf[12];
-                        sprintf(buf, "P #%d", i);
+                        char buf[16];
+                        sprintf(buf, "P #%zu", i);
                         ImGui::SeparatorText(buf);
                         bool drag_changed = false;
                         ImVec2 p_before = p;
@@ -782,7 +796,7 @@ static int OnGui() {
                                 // Apply the Bezier point drag to it's control points
                                 if (i == 0) {
                                     control_points[0][0] += drag;
-                                } else if (i == points.size() - 1) {
+                                } else if (i + 1 == points.size()) {
                                     control_points[i - 1][1] += drag;
                                 } else {
                                     control_points[i][0] += drag;
@@ -794,7 +808,7 @@ static int OnGui() {
                         bool more_than_one_point = points.size() > 1;
                         if (more_than_one_point) {
                             bool is_start_point = i == 0;
-                            bool is_end_point = i == points.size() - 1;
+                            bool is_end_point = i + 1 == points.size();
                             bool is_start_or_end_point = is_start_point || is_end_point;
                             bool all_left_disabled = false;
                             bool all_right_disabled = false;
@@ -828,29 +842,29 @@ static int OnGui() {
                                     ImGui::Text("y");
                                 }
                                 ImGui::TableNextRow();
-                                for (int j = is_start_or_end_point ? 0 : 1; j >= 0; j--) {
-                                    int new_i = is_end_point ? (i - 1) : (i - j);
-                                    int new_j = is_start_point ? 0 : is_end_point ? 1 : j;
+                                for (size_t j = is_start_or_end_point ? 0 : 1;; j--) {
+                                    size_t new_i = is_end_point ? (i - 1) : (i - j);
+                                    size_t new_j = is_start_point ? 0 : is_end_point ? 1 : j;
 
                                     // The idea is that if no control point is enabled, we control the next point.
                                     ImVec2 *aux = control_points[new_i][new_j].enabled ? &control_points[new_i][new_j] : &control_points[new_i][new_j ^ 1];
-                                    p_max = i < points.size() - 1 ? points[i + (1 - j)].x - CURVE_POINTS_MARGIN : points[i].x - CURVE_POINTS_MARGIN;
+                                    p_max = i + 1 < points.size() ? points[i + (1 - j)].x - CURVE_POINTS_MARGIN : points[i].x - CURVE_POINTS_MARGIN;
                                     p_min = is_start_point ? points[i].x + CURVE_POINTS_MARGIN : points[i - j].x + CURVE_POINTS_MARGIN;
                                     if (all_right_disabled && !j) {
                                         aux = &points[i + 1];
-                                        p_max = i < points.size() - 2 ? points[i + 2].x - 0.5f : 1000;
+                                        p_max = i + 2 < points.size() ? points[i + 2].x - 0.5f : 1000;
                                         p_min = is_start_point ? points[i].x + 0.5f : points[i - j].x + 0.5f;
                                     }
                                     else if (all_left_disabled && (j || is_end_point)) {
                                         aux = &points[i - 1];
-                                        p_max = i < points.size() - 1 ? points[i].x - 0.5f : 1000;
+                                        p_max = i + 1 < points.size() ? points[i].x - 0.5f : 1000;
                                         p_min = i == 1 ? 0 : points[i - 2].x + 0.5f;
                                     }
                                     ImVec2 &p1 = *aux;
 
                                     // That means there are no control points
                                     // if (!p1.enabled) continue;
-                                    ImGui::PushID(j);
+                                    ImGui::PushID(static_cast<int>(j));
                                     // p.x = std::clamp(p.x, i > 0 ? points[i-1].x + 0.5f : 0, i < points.size() - 1 ? points[i+1].x - 0.5f : 1000);
                                     ImGui::TableNextColumn();
                                     if (p.use_polar_coordinates) {
@@ -864,7 +878,7 @@ static int OnGui() {
                                         if (is_left_side)
                                             angle_deg = pole - angle_deg;
 
-                                        const int last_idx = (int) points.size() - 1;
+                                        const size_t last_idx = points.size() - 1;
                                         const bool is_outgoing =
                                             (i == 0) ? true : (i == last_idx) ? false : (j == 0);
 
@@ -890,7 +904,7 @@ static int OnGui() {
                                                 dx = (points[i + 1].x - CURVE_POINTS_MARGIN) - p.x;
                                             } else {
                                                 // incoming handle, need i-1 to exist
-                                                if (i <= 0)
+                                                if (i == 0)
                                                     return 0.5f;
                                                 dx = p.x - (points[i - 1].x + CURVE_POINTS_MARGIN);
                                             }
@@ -935,14 +949,14 @@ static int OnGui() {
                                         ImGui::SetItemTooltip("The handle's value");
                                         ImGui::PopItemWidth();
                                     }
-                                    if (!((i == 0 && j == 0) || (i == points.size() - 1))) {
+                                    if (!((i == 0 && j == 0) || (i + 1 == points.size()))) {
                                         // The Align button should be on the same line as the coordinates input section
                                         ImGui::TableNextColumn();
                                         if (ImGui::Button("Align")) {
                                             // We already took into consideration
                                             // the beginning and the end in the logic
                                             // in the condition for this block
-                                            int new_j = j == 0 ? 1 : 0;
+                                            size_t new_j = j == 0 ? 1 : 0;
                                             // We want to align the control point that is available, that is why we flip the value
                                             ImVec2 *aux = control_points[i - new_j][new_j].enabled ? &control_points[i - new_j][new_j] : &control_points[i - new_j][new_j ^ 1];
                                             // if every control point is disabled, then we pick the next point
@@ -971,31 +985,33 @@ static int OnGui() {
                                     }
                                     ImGui::TableNextRow();
                                     ImGui::PopID();
+                                    if (j == 0)
+                                        break;
                                 }
                                 ImGui::EndTable();
                             }
                             ImGui::EndGroup();
                         }
                         if (ImGui::Button("Remove", {-1, 0})) {
-                            points.erase(points.begin() + i);
-                            if (held_point == i) {
+                            points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
+                            if (held_point == static_cast<int>(i)) {
                                 held_point = -1;
                                 last_held_point = -1;
-                            } else if (held_point > i) {
+                            } else if (held_point > static_cast<int>(i)) {
                                 held_point--;
                             }
-                            if (hovered_point == i)
+                            if (hovered_point == static_cast<int>(i))
                                 hovered_point = -1;
-                            else if (hovered_point > i)
+                            else if (hovered_point > static_cast<int>(i))
                                 hovered_point--;
                             if (!points.empty() && !control_points.empty()) {
                                 if (i > 0 && i < points.size() && i < control_points.size()) {
                                     // Swap control points before erasing, because of how control points are stored
                                     std::swap(control_points[i - 1][0], control_points[i][0]);
                                 }
-                                size_t cp_idx = i > 0 ? static_cast<size_t>(i - 1) : 0;
+                                size_t cp_idx = i > 0 ? i - 1 : 0;
                                 if (cp_idx < control_points.size())
-                                    control_points.erase(control_points.begin() + cp_idx);
+                                    control_points.erase(control_points.begin() + static_cast<std::ptrdiff_t>(cp_idx));
                             } else {
                                 control_points.clear();
                             }
@@ -1014,68 +1030,61 @@ static int OnGui() {
 
                 // Move control points with main points
                 if (held_point >= 0) {
-                    ImVec2 drag = points[held_point] - held_point_start_pos;
-                    held_point_start_pos = points[held_point];
+                    const size_t hp = static_cast<size_t>(held_point);
+                    ImVec2 drag = points[hp] - held_point_start_pos;
+                    held_point_start_pos = points[hp];
                     if (last_held_point != -1) {
                         //printf("held drag = (%.2f, %.2f)\n", drag.x, drag.y);
 
                         if (move_control_points_along) {
                             // Apply the Bezier point drag to it's control points
-                            if (held_point == 0) {
+                            if (hp == 0) {
                                 control_points[0][control_points[0][0].enabled ? 0 : 1] += drag;
-                            } else if (held_point == points.size() - 1) {
-                                control_points[held_point - 1][control_points[held_point - 1][1].enabled ? 1 : 0] += drag;
+                            } else if (hp + 1 == points.size()) {
+                                control_points[hp - 1][control_points[hp - 1][1].enabled ? 1 : 0] += drag;
                             } else {
-                                control_points[held_point][control_points[held_point][0].enabled ? 0 : 1] += drag;
-                                control_points[held_point - 1][control_points[held_point - 1][1].enabled ? 1 : 0] += drag;
+                                control_points[hp][control_points[hp][0].enabled ? 0 : 1] += drag;
+                                control_points[hp - 1][control_points[hp - 1][1].enabled ? 1 : 0] += drag;
                             }
                         }
 
-                        // Apply constraints to the control point
-                        // if (held_point < points.size() - 1)
-                        //     control_points[held_point][0].x = std::clamp(control_points[held_point][0].x, points[held_point].x + CURVE_POINTS_MARGIN, held_point < points.size() - 1 ? points[held_point+1].x - CURVE_POINTS_MARGIN : 1000);
-                        // if (held_point > 0)
-                        //     control_points[held_point-1][1].x = std::clamp(control_points[held_point-1][1].x, points[held_point-1].x + CURVE_POINTS_MARGIN, held_point < points.size() - 1 ? points[held_point].x - CURVE_POINTS_MARGIN : 1000);
-
-                        if (held_point < points.size() - 1)
-                            control_points[held_point][0].x = std::clamp(control_points[held_point][0].x,
-                                                                         points[held_point].x + CURVE_POINTS_MARGIN,
-                                                                         points[held_point + 1].x -
-                                                                         CURVE_POINTS_MARGIN);
-                        if (held_point > 0)
-                            control_points[held_point - 1][1].x = std::clamp(control_points[held_point - 1][1].x,
-                                                                             points[held_point - 1].x +
-                                                                             CURVE_POINTS_MARGIN,
-                                                                             points[held_point].x -
-                                                                             CURVE_POINTS_MARGIN);
+                        if (hp + 1 < points.size())
+                            control_points[hp][0].x = std::clamp(control_points[hp][0].x,
+                                                                 points[hp].x + CURVE_POINTS_MARGIN,
+                                                                 points[hp + 1].x -
+                                                                 CURVE_POINTS_MARGIN);
+                        if (hp > 0)
+                            control_points[hp - 1][1].x = std::clamp(control_points[hp - 1][1].x,
+                                                                     points[hp - 1].x +
+                                                                     CURVE_POINTS_MARGIN,
+                                                                     points[hp].x -
+                                                                     CURVE_POINTS_MARGIN);
                     }
                 }
 
                 // Draw control points
                 if (show_custom_curve_control_points && points.size() > 1) {
-                    for (int i = 0; i < control_points.size(); ++i) {
-                        for (int j = 0; j < 2; j++) {
+                    for (size_t i = 0; i < control_points.size(); ++i) {
+                        for (size_t j = 0; j < 2; j++) {
                             // Skip rendering if this specific control point is disabled
                             if (!control_points[i][j].enabled) {
                                 continue;
                             }
+                            const size_t pt_idx = i + j;
                             bool is_point_hovered =
                                     hovered_point != -1 && (
-                                        (i == hovered_point && j == 0) || (i == hovered_point - 1 && j == 1));
+                                        (i == static_cast<size_t>(hovered_point) && j == 0) ||
+                                        (i + 1 == static_cast<size_t>(hovered_point) && j == 1));
                             is_point_hovered |= held_point != -1 && (
-                                (i == held_point && j == 0) || (i == held_point - 1 && j == 1));
-                            bool is_point_locked = points[i + j].is_locked;
-                            //(points[i].is_locked && j == 0) || (points[i+1].is_locked && j == 1);
+                                (i == static_cast<size_t>(held_point) && j == 0) ||
+                                (i + 1 == static_cast<size_t>(held_point) && j == 1));
+                            bool is_point_locked = points[pt_idx].is_locked;
                             auto &p = control_points[i][j];
-                            // char _buf[12];
-                            // sprintf(_buf, "P(%d, %d)", i, j);
-                            // ImPlot::PlotText(_buf, p.x, p.y);
-                            // unique odd id
 
-                            modified |= ImPlot::DragPoint(i * 4 + j * 2 + 1, &p.x, &p.y,
+                            modified |= ImPlot::DragPoint(static_cast<int>(i) * 4 + static_cast<int>(j) * 2 + 1, &p.x, &p.y,
                                                           is_point_locked
-                                                              ? ImVec4(is_point_hovered ? 0.4 : 0.3, 0.7f, 0.8, 1)
-                                                              : ImVec4(is_point_hovered ? 0.3 : 0, 0.5f, 1, 1),
+                                                              ? ImVec4(is_point_hovered ? 0.4f : 0.3f, 0.7f, 0.8f, 1.0f)
+                                                              : ImVec4(is_point_hovered ? 0.3f : 0.0f, 0.5f, 1.0f, 1.0f),
                                                           is_point_hovered ? 5 : 4, ImPlotDragToolFlags_None,
                                                           &is_pressed, &is_hovered, &is_held);
                             if (is_hovered && !is_held)
@@ -1084,16 +1093,10 @@ static int OnGui() {
                             modified |= is_held;
 
                             if (is_held) {
-                                if (j == 1)
-                                    p.x = std::clamp(p.x, points[i].x + CURVE_POINTS_MARGIN,
-                                                     i < points.size() - 1
-                                                         ? points[i + 1].x - CURVE_POINTS_MARGIN
-                                                         : 1000);
-                                else
-                                    p.x = std::clamp(p.x, points[i].x + CURVE_POINTS_MARGIN,
-                                                     i < points.size() - 1
-                                                         ? points[i + 1].x - CURVE_POINTS_MARGIN
-                                                         : 1000);
+                                p.x = std::clamp(p.x, points[i].x + CURVE_POINTS_MARGIN,
+                                                 i + 1 < points.size()
+                                                     ? points[i + 1].x - CURVE_POINTS_MARGIN
+                                                     : 1000);
                             }
                         }
                     }
@@ -1126,7 +1129,7 @@ static int OnGui() {
                         control_points.insert(control_points.begin(), {
                                                   m_pos + ImPlotPoint(4, 0), points[1] - ImPlotPoint(4, 0)
                                               });
-                    } else if (points.size() >= 2 && best_idx == points.size() - 2) {
+                    } else if (points.size() >= 2 && best_idx >= 0 && static_cast<size_t>(best_idx) + 2 == points.size()) {
                         // points.size() - 2 because we changed points' size right before
                         control_points.insert(control_points.begin() + best_idx, {
                                                   points[best_idx] + ImPlotPoint(4, 0), m_pos - ImPlotPoint(4, 0)
@@ -1226,12 +1229,12 @@ static int OnGui() {
         scatter_point_spec.MarkerSize = 4;
         scatter_point_spec.FillColor = ImVec4(200 / 255.f, 140 / 255.f, 110 / 255.f, 1);
         scatter_point_spec.MarkerLineColor = ImVec4(200 / 255.f, 140 / 255.f, 110 / 255.f, 1); // This does nothing
-        ImPlot::PlotScatterG("Mouse Speed", [](int idx, void *data) { return *static_cast<ImPlotPoint *>(data); },
+        ImPlot::PlotScatterG("Mouse Speed", [](int, void *data) { return *static_cast<ImPlotPoint *>(data); },
                              &mousePoint_main, 1, scatter_point_spec);
 
         scatter_point_spec.FillColor = ImVec4(180 / 255.f, 70 / 255.f, 80 / 255.f, 1);
         scatter_point_spec.MarkerLineColor = ImVec4(180 / 255.f, 70 / 255.f, 80 / 255.f, 1); // This does nothing
-        ImPlot::PlotScatterG("Mouse Top Speed", [](int idx, void *data) { return *static_cast<ImPlotPoint *>(data); },
+        ImPlot::PlotScatterG("Mouse Top Speed", [](int, void *data) { return *static_cast<ImPlotPoint *>(data); },
                              &mousePoint_topSpeed, 1, scatter_point_spec);
 
         if (hovered_mode != -1 && selected_mode != hovered_mode) {
@@ -1284,20 +1287,24 @@ static int OnGui() {
         if (colored(can_reset, 0.975f, "Reset", {third, -1}))
             ProfilesGui::ResetEdited(LoadIntoEditor);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", ProfilesGui::Unavailable().empty() ? "Back to the saved file"
-                                                                       : ProfilesGui::Unavailable().c_str());
+            ImGui::SetTooltip("%s", !ProfilesGui::Unavailable().empty() ? ProfilesGui::Unavailable().c_str()
+                                      : can_reset                        ? "Back to the saved file"
+                                                                         : "Matches the saved file");
 
         ImGui::SameLine();
 
-        if (colored(blocked.empty() && !ProfilesGui::Applied(), 0.6f, "Apply", {third, -1}))
+        bool can_apply = blocked.empty() && !ProfilesGui::Applied();
+        if (colored(can_apply, 0.6f, "Apply", {third, -1}))
             ProfilesGui::ApplyEdited(edited);
-        explain("Use these settings now; the file stays as it is");
+        explain(can_apply ? "Use these settings now; the file stays as it is"
+                          : "Already loaded in the driver for this profile (use 'Use on connected mice' or Devices menu to switch a mouse)");
 
         ImGui::SameLine();
 
-        if (colored(blocked.empty() && !ProfilesGui::Saved(), 0.3f, "Save", {-1, -1}))
+        bool can_save = blocked.empty() && !ProfilesGui::Saved();
+        if (colored(can_save, 0.3f, "Save", {-1, -1}))
             ProfilesGui::SaveEdited(edited);
-        explain("Save to the file and use these settings");
+        explain(can_save ? "Save to the file and use these settings" : "No unsaved changes");
 
         ImGui::SetWindowFontScale(1.f);
     } else
@@ -1348,6 +1355,10 @@ void LoadIntoEditor(const Parameters &imported) {
     std::snprintf(LUT_user_data, sizeof(LUT_user_data), "%s", text.c_str());
     for (int mode = 1; mode < NUM_MODES; mode++)
         RecacheMode(mode);
+    if (ProfilesGui::Live()) {
+        params[0] = *ProfilesGui::Live();
+        RecacheMode(0);
+    }
 }
 
 void DroppedFilesCallback(GLFWwindow* /*window*/, int path_count, const char* paths[]) {

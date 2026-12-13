@@ -23,48 +23,14 @@
 
 #include <ImGui/imgui_internal.h>
 #include <ImGui/implot.h>
+#include "DriverBackend.h"
 
 /* Both backends expose every parameter as text: the kernel's sysfs files
  * hold the string a client wrote, and yeetmoused stages the same strings
- * until they are applied. Reading and writing happen here, once, over
- * whichever source or backend is live. */
+ * until they are applied. Reading and writing happen here, once, over the
+ * unified transport in DriverBackend. */
 namespace {
-    struct ParamSource {
-        virtual ~ParamSource() = default;
-
-        virtual bool Read(const std::string &name, std::string &text) = 0;
-    };
-
-    struct SysfsSource : ParamSource {
-        bool Read(const std::string &name, std::string &text) override {
-            std::ifstream file(YEETMOUSE_PARAMS_DIR + name);
-
-            if (!file.is_open())
-                return false;
-            std::stringstream ss;
-
-            ss << file.rdbuf();
-            text = ss.str();
-            return true;
-        }
-    };
-
-    struct DaemonSource : ParamSource {
-        const std::map<std::string, std::string> &values;
-
-        explicit DaemonSource(const std::map<std::string, std::string> &values) : values(values) {}
-
-        bool Read(const std::string &name, std::string &text) override {
-            auto found = values.find(name);
-
-            if (found == values.end())
-                return false;
-            text = found->second;
-            return true;
-        }
-    };
-
-    bool GetFloat(ParamSource &source, const std::string &name, float &value) {
+    bool GetFloat(Profiles::Backend::ParamReader &source, const std::string &name, float &value) {
         std::string text;
 
         if (!source.Read(name, text))
@@ -74,7 +40,7 @@ namespace {
         return static_cast<bool>(stream >> value);
     }
 
-    bool GetInt(ParamSource &source, const std::string &name, int &value) {
+    bool GetInt(Profiles::Backend::ParamReader &source, const std::string &name, int &value) {
         std::string text;
 
         if (!source.Read(name, text))
@@ -84,7 +50,7 @@ namespace {
         return static_cast<bool>(stream >> value);
     }
 
-    bool GetBool(ParamSource &source, const std::string &name, bool &value) {
+    bool GetBool(Profiles::Backend::ParamReader &source, const std::string &name, bool &value) {
         int temp = 0;
         bool res = GetInt(source, name, temp);
 
@@ -92,7 +58,7 @@ namespace {
         return res;
     }
 
-    bool ParseParameters(ParamSource &source, Parameters &params, char *lutUserData);
+    bool ParseParameters(Profiles::Backend::ParamReader &source, Parameters &params, char *lutUserData);
 } // namespace
 
 template<typename Ty>
@@ -102,41 +68,12 @@ bool SetParameterTy(const std::string &param_name, Ty value) {
     if constexpr (std::is_floating_point_v<Ty>)
         text << std::fixed << std::setprecision(DRIVER_DECIMALS);
     text << value;
-    std::string written = text.str();
-
-    if (Profiles::Daemon::Active()) {
-        try {
-            Profiles::Daemon::SetParam(param_name, written);
-            return true;
-        } catch (const Profiles::Refused &) {
-            return false; /* the reason stays for Daemon::ConsumeProblem() */
-        }
-    }
-    try {
-        std::ofstream file(YEETMOUSE_PARAMS_DIR + param_name);
-
-        if (!file.is_open() || file.fail())
-            return false;
-        file << written;
-        file.close();
-        return !file.fail();
-    } catch (std::exception &ex) {
-        fprintf(stderr, "Error when saving parameter %s (%s)\n", param_name.c_str(), ex.what());
-        return false;
-    }
+    return Profiles::Backend::Active().WriteParam(param_name, text.str());
 }
 
 namespace DriverHelper {
     bool SaveParameters() {
-        if (Profiles::Daemon::Active()) {
-            try {
-                Profiles::Daemon::Apply();
-                return true;
-            } catch (const Profiles::Refused &) {
-                return false; /* the reason stays for Daemon::ConsumeProblem() */
-            }
-        }
-        return SetParameterTy("update", 1);
+        return Profiles::Backend::Active().ApplyParams();
     }
 
     int RunProgram(const std::vector<std::string> &args) {
@@ -236,7 +173,7 @@ namespace DriverHelper {
                 double x, y;
             };
             Point points[MAX_LUT_ARRAY_SIZE];
-            for (int i = 0; i < idx / 2; i++)
+            for (size_t i = 0; i < idx / 2; i++)
                 points[i] = {out_x[i], out_y[i]};
 
             // Sort the values together (according to X). While preserving the ordering in case of equal X values
@@ -244,7 +181,7 @@ namespace DriverHelper {
 
             // Unzip
             size_t count = 0;
-            for (int i = 0; i < idx / 2; i++) {
+            for (size_t i = 0; i < idx / 2; i++) {
                 if (count > 0 && points[i].x == out_x[count - 1] && points[i].y == out_y[count - 1])
                     continue;
                 out_x[count] = points[i].x;
@@ -285,26 +222,20 @@ namespace DriverHelper {
     }
 
     bool ParseAllParameters(Parameters &params, char *lutUserData) {
-        if (Profiles::Daemon::Active()) {
-            try {
-                auto values = Profiles::Daemon::GetParams();
-                DaemonSource source{values};
-
-                return ParseParameters(source, params, lutUserData);
-            } catch (const Profiles::Refused &refused) {
-                fprintf(stderr, "cannot read the parameters from yeetmoused: %s\n", refused.what());
-                return false;
-            }
+        try {
+            auto source = Profiles::Backend::Active().OpenParams();
+            return ParseParameters(*source, params, lutUserData);
+        } catch (const Profiles::Refused &refused) {
+            fprintf(stderr, "cannot read the parameters from %s: %s\n",
+                    Profiles::Backend::Active().DisplayName(), refused.what());
+            return false;
         }
-        SysfsSource source;
-
-        return ParseParameters(source, params, lutUserData);
     }
 
 } // DriverHelper
 
 namespace {
-    bool ParseParameters(ParamSource &source, Parameters &params, char *lutUserData) {
+    bool ParseParameters(Profiles::Backend::ParamReader &source, Parameters &params, char *lutUserData) {
         bool res = true;
 
         res &= GetFloat(source, "Sensitivity", params.sens);

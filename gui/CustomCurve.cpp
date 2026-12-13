@@ -10,13 +10,13 @@
 #include <ImGui/imgui_internal.h>
 
 void CustomCurve::ApplyCurveConstraints() {
-    for (int i = 0; i < points.size(); i++) {
+    for (size_t i = 0; i < points.size(); i++) {
         float p_min = i > 0 ? points[i - 1].x + 0.5f : 0;
-        float p_max = i < points.size() - 1 ? points[i + 1].x - 0.5f : 1000;
+        float p_max = i + 1 < points.size() ? points[i + 1].x - 0.5f : 1000;
 
         points[i].x = std::clamp(points[i].x, p_min, p_max);
 
-        if (i < points.size() - 1)
+        if (i + 1 < points.size())
             control_points[i][0].x = std::clamp(control_points[i][0].x,
                                                 points[i].x + CURVE_POINTS_MARGIN,
                                                 points[i + 1].x - CURVE_POINTS_MARGIN);
@@ -50,7 +50,7 @@ static ImVec2 QuadraticBezierFirstOrderDerivative(ImVec2 p0, ImVec2 p1, ImVec2 p
     return (p0 - p1) * w1 + (p2 - p1) * w2;
 }
 
-static ImVec2 QuadraticBezierSecondOrderDerivative(ImVec2 p0, ImVec2 p1, ImVec2 p2, float t) {
+static ImVec2 QuadraticBezierSecondOrderDerivative(ImVec2 p0, ImVec2 p1, ImVec2 p2, float) {
     return ( p2 - p1 *2.f + p0 ) * 2;
 }
 
@@ -104,7 +104,7 @@ int CustomCurve::ExportCurveToLUT(double *LUT_data_x, double *LUT_data_y) const 
     double len_sum = 0;
     // Pre calculate each segments' length
     auto last_p = points[0];
-    for (int i = 0; i < points.size() - 1; i++) {
+    for (size_t i = 0; i + 1 < points.size(); i++) {
         seg_len[i] = 0;
         curve_arc_len[idx++] = 0;
         for (int j = 1; j < PRE_LUT_ARRAY_SIZE; j++) {
@@ -240,11 +240,11 @@ std::string CustomCurve::ExportCustomCurve() const {
     out_stream << std::fixed << std::setprecision(CURVE_EXPORT_PRECISION);
 
     try {
-        for (int i = 0; i < points.size(); i++) {
+        for (size_t i = 0; i < points.size(); i++) {
             out_stream << points[i].x << ";" << points[i].y << ";";
 
             // Print control points
-            if (i < points.size() - 1) {
+            if (i + 1 < points.size()) {
                 for (auto & cp : control_points[i]) {
                     out_stream << cp.x << ";" << cp.y << ";" << cp.enabled << ";";
                 }
@@ -399,7 +399,7 @@ void CustomCurve::UpdateLUT() {
         return;
     LUT_points.resize((points.size() - 1) * BEZIER_FRAG_SEGMENTS);
     ImVec2 last_point = points[0];
-    for (int i = 0; i < points.size() - 1; i++) {
+    for (size_t i = 0; i + 1 < points.size(); i++) {
         for (int j = 0; j < BEZIER_FRAG_SEGMENTS; ++j) {
             float t = (float) j / (BEZIER_FRAG_SEGMENTS - 1);
             ImVec2 p = BezierCalc(points[i], control_points[i][0], control_points[i][1], points[i + 1], t);

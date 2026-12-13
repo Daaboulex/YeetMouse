@@ -14,6 +14,7 @@
 
 // GUI helpers
 #include "../../gui/ConfigHelper.h"
+#include "../../gui/DriverBackend.h"
 #include "../../gui/DriverHelper.h"
 #include "../../gui/Profiles.h"
 #include "../../gui/RawAccel.h"
@@ -42,15 +43,13 @@ static std::optional<std::string> MakeDefaultLive(Parameters params, const std::
         return file + " is refused: " + *refusal;
     if (params.SaveAll())
         return std::nullopt;
-    /* The daemon names the offending value in its refusal; the module's
-     * sysfs writes fail silently and are diagnosed through the status. */
-    if (auto problem = Profiles::Daemon::ConsumeProblem())
+    if (auto problem = Profiles::Backend::Active().ConsumeProblem())
         return file + " was not applied: " + *problem;
     try {
         Profiles::LiveStatus status = Profiles::DriverStatus();
         if (status.defaultRefused)
             return file + " was not applied: the driver refused it: " + *status.defaultRefused;
-        return file + " was not applied: the parameters under " YEETMOUSE_PARAMS_DIR " could not be written";
+        return Profiles::Backend::Active().WriteFailureDetail(file);
     } catch (const Profiles::Refused &refused) {
         return file + " was not applied: " + refused.what();
     }
@@ -105,8 +104,7 @@ static int ExportRawAccel(const std::optional<std::string> &file) {
     } else {
         char LUT_user_data[MAX_LUT_TEXT_LEN];
         if (!DriverHelper::ParseAllParameters(params, LUT_user_data)) {
-            std::cerr << "Failed to read the driver parameters under " << YEETMOUSE_PARAMS_DIR
-                      << ": is the module loaded?" << std::endl;
+            std::cerr << Profiles::Backend::Active().ReadFailureDetail() << std::endl;
             return 1;
         }
     }
@@ -231,6 +229,7 @@ static int Status() {
         std::cout << line << "\n";
     };
 
+    std::cout << "backend: " << Profiles::Backend::Active().DisplayName() << "\n";
     std::cout << "driver: generation " << status.generation << "\n";
     auto defaults = ReadConfig(DefaultConfigPath);
     if (status.defaultRefused)
@@ -595,8 +594,7 @@ static std::optional<std::string> DumpDriver() {
     Parameters params{};
     char LUT_user_data[MAX_LUT_TEXT_LEN];
     if (!DriverHelper::ParseAllParameters(params, LUT_user_data)) {
-        std::cerr << "Failed to read the driver parameters under " << YEETMOUSE_PARAMS_DIR << ": is the module loaded?"
-                  << std::endl;
+        std::cerr << Profiles::Backend::Active().ReadFailureDetail() << std::endl;
         return std::nullopt;
     }
     try {
@@ -614,10 +612,35 @@ static std::optional<std::string> DumpDriver() {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2 || std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h" ||
-        std::string(argv[1]) == "help") {
+    const std::vector<std::string> raw_args(argv + 1, argv + argc);
+    std::vector<const char *> positional;
+    for (std::size_t i = 0; i < raw_args.size(); i++) {
+        if (raw_args[i] == "--backend" && i + 1 < raw_args.size()) {
+            try {
+                Profiles::Backend::SetSelection(Profiles::Backend::ParseSelection(raw_args[++i]));
+            } catch (const Profiles::Refused &refused) {
+                std::cerr << "yeetmousectl: " << refused.what() << "\n";
+                return 2;
+            }
+            continue;
+        }
+        if (raw_args[i].rfind("--backend=", 0) == 0) {
+            try {
+                Profiles::Backend::SetSelection(Profiles::Backend::ParseSelection(raw_args[i].substr(10)));
+            } catch (const Profiles::Refused &refused) {
+                std::cerr << "yeetmousectl: " << refused.what() << "\n";
+                return 2;
+            }
+            continue;
+        }
+        positional.push_back(raw_args[i].c_str());
+    }
+
+    if (positional.empty() || std::string(positional[0]) == "--help" || std::string(positional[0]) == "-h" ||
+        std::string(positional[0]) == "help") {
         std::cout <<
                 "Usage:\n"
+                "  yeetmousectl [--backend auto|userspace|kernel] <command> ...\n"
                 "  yeetmousectl apply <config>\n"
                 "  yeetmousectl dump\n"
                 "  yeetmousectl save <file>\n"
@@ -637,15 +660,17 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    const std::string cmd = argv[1];
+    const int pargc = static_cast<int>(positional.size()) + 1;
+    auto pargv = [&](int idx) -> const char * { return positional[static_cast<std::size_t>(idx - 1)]; };
+    const std::string cmd = pargv(1);
 
     if (cmd == "apply") {
-        if (argc < 3) {
+        if (pargc < 3) {
             std::cerr << "Missing config file\n";
             return 2;
         }
 
-        return ApplyConfig(argv[2]);
+        return ApplyConfig(pargv(2));
     }
 
     if (cmd == "dump") {
@@ -657,7 +682,7 @@ int main(int argc, char **argv) {
     }
 
     if (cmd == "save") {
-        if (argc < 3) {
+        if (pargc < 3) {
             std::cerr << "Missing output file\n";
             return 2;
         }
@@ -666,7 +691,7 @@ int main(int argc, char **argv) {
         if (!text)
             return 4;
         try {
-            Profiles::SaveFile(argv[2], *text);
+            Profiles::SaveFile(pargv(2), *text);
         } catch (const Profiles::Refused &refused) {
             std::cerr << refused.what() << std::endl;
             return 3;
@@ -675,81 +700,93 @@ int main(int argc, char **argv) {
     }
 
     if (cmd == "import-rawaccel") {
-        if (argc == 5 && std::string(argv[3]) == "--into")
-            return ImportRawAccelSetup(argv[2], argv[4]);
-        if (argc == 4 && std::string(argv[3]) == "--merge")
-            return MergeRawAccel(argv[2]);
-        if (argc < 3 || argc > 4) {
+        if (pargc == 5 && std::string(pargv(3)) == "--into")
+            return ImportRawAccelSetup(pargv(2), pargv(4));
+        if (pargc == 4 && std::string(pargv(3)) == "--merge")
+            return MergeRawAccel(pargv(2));
+        if (pargc < 3 || pargc > 4) {
             std::cerr << "Usage: yeetmousectl import-rawaccel <settings.json> [<device id> | --into <etc dir> | --merge]\n";
             return 2;
         }
 
-        return ImportRawAccel(argv[2], argc == 4 ? argv[3] : "");
+        return ImportRawAccel(pargv(2), pargc == 4 ? pargv(3) : "");
     }
 
     if (cmd == "export-rawaccel") {
-        if (argc == 4 && std::string(argv[2]) == "--from")
-            return ExportRawAccelSetup(argv[3]);
-        if (argc > 3) {
+        if (pargc == 4 && std::string(pargv(2)) == "--from")
+            return ExportRawAccelSetup(pargv(3));
+        if (pargc > 3) {
             std::cerr << "Usage: yeetmousectl export-rawaccel [<config> | --from <etc dir>]\n";
             return 2;
         }
 
-        return ExportRawAccel(argc == 3 ? std::optional<std::string>(argv[2]) : std::nullopt);
+        return ExportRawAccel(pargc == 3 ? std::optional<std::string>(pargv(2)) : std::nullopt);
     }
 
-    if (cmd == "load" && argc == 2)
+    if (cmd == "load" && pargc == 2)
         return LoadAll();
 
-    if (cmd == "status" && argc == 2)
+    if (cmd == "status" && pargc == 2)
         return Status();
 
-    if (cmd == "check" && argc <= 3)
-        return CheckSetup(argc == 3 ? argv[2] : "/etc");
+    if (cmd == "check" && pargc <= 3)
+        return CheckSetup(pargc == 3 ? pargv(2) : "/etc");
 
-    if (cmd == "setup" && (argc == 3 || (argc == 5 && std::string(argv[3]) == "--seed")))
-        return RunSetup(argv[2], argc == 5 ? std::optional<std::string>(argv[4]) : std::nullopt);
+    if (cmd == "setup" && (pargc == 3 || (pargc == 5 && std::string(pargv(3)) == "--seed")))
+        return RunSetup(pargv(2), pargc == 5 ? std::optional<std::string>(pargv(4)) : std::nullopt);
 
-    if (cmd == "touchpads" && (argc == 2 || (argc == 3 && std::string(argv[2]) == "--record")))
-        return Touchpads(argc == 3);
+    if (cmd == "touchpads" && (pargc == 2 || (pargc == 3 && std::string(pargv(2)) == "--record")))
+        return Touchpads(pargc == 3);
 
-    if (cmd == "touchpad" && argc == 4)
-        return TouchpadCurve(argv[2], argv[3]);
+    if (cmd == "touchpad" && pargc == 4)
+        return TouchpadCurve(pargv(2), pargv(3));
 
-    if (cmd == "export-libinput")
-        return ExportLibinput(std::vector<std::string>(argv + 2, argv + argc));
+    if (cmd == "export-libinput") {
+        std::vector<std::string> rest;
+        for (int i = 2; i < pargc; i++)
+            rest.emplace_back(pargv(i));
+        return ExportLibinput(rest);
+    }
 
     if (cmd == "profile") {
-        const std::string sub = argc >= 3 ? argv[2] : "";
-        if (sub == "list" && argc == 3)
+        const std::string sub = pargc >= 3 ? pargv(2) : "";
+        if (sub == "list" && pargc == 3)
             return ProfileList();
-        if (sub == "save" && argc == 5)
-            return ProfileSave(argv[3], argv[4]);
-        if (sub == "remove" && argc == 4)
-            return ProfileRemove(argv[3]);
+        if (sub == "save" && pargc == 5)
+            return ProfileSave(pargv(3), pargv(4));
+        if (sub == "remove" && pargc == 4)
+            return ProfileRemove(pargv(3));
         std::cerr << "Usage: yeetmousectl profile list | save <name> <config> | remove <name>\n";
         return 2;
     }
 
     if (cmd == "device") {
-        const std::string sub = argc >= 3 ? argv[2] : "";
-        if (sub == "list" && argc == 3)
+        const std::string sub = pargc >= 3 ? pargv(2) : "";
+        if (sub == "list" && pargc == 3)
             return DeviceList();
-        if (sub == "set" && argc >= 5)
-            return DeviceSet(argv[3], argv[4], std::vector<std::string>(argv + 5, argv + argc));
-        if (sub == "remove" && argc == 4)
-            return DeviceRemove(argv[3]);
+        if (sub == "set" && pargc >= 5) {
+            std::vector<std::string> rest;
+            for (int i = 5; i < pargc; i++)
+                rest.emplace_back(pargv(i));
+            return DeviceSet(pargv(3), pargv(4), rest);
+        }
+        if (sub == "remove" && pargc == 4)
+            return DeviceRemove(pargv(3));
         std::cerr << "Usage: yeetmousectl device list | set <vendor:product> <profile|disabled> [key=value...] | "
                      "remove <vendor:product>\n";
         return 2;
     }
 
     if (cmd == "run") {
-        if (argc < 5 || std::string(argv[3]) != "--") {
+        if (pargc < 5 || std::string(pargv(3)) != "--") {
             std::cerr << "Usage: yeetmousectl run <profile> -- <command> [args...]\n";
             return 2;
         }
-        return RunGame(argv[2], argv + 4);
+        std::vector<char *> run_argv;
+        for (int i = 4; i < pargc; i++)
+            run_argv.push_back(const_cast<char *>(pargv(i)));
+        run_argv.push_back(nullptr);
+        return RunGame(pargv(2), run_argv.data());
     }
 
     std::cerr << "Unknown command\n";

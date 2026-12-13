@@ -11,6 +11,7 @@
 #include <ImGui/imgui.h>
 
 #include "ConfigHelper.h"
+#include "DriverBackend.h"
 #include "ImGuiExtensions.h"
 #include "Profiles.h"
 #include "RawAccel.h"
@@ -82,29 +83,9 @@ namespace ProfilesGui {
         }
 
         const char *ShortProblem() {
-            if (Profiles::Daemon::Active()) {
-                switch (view.problem_code) {
-                    case ECONNREFUSED:
-                    case ENOENT:
-                        return "yeetmoused is not running";
-                    case EACCES:
-                        return "Cannot reach yeetmoused";
-                    case EPROTO:
-                        return "yeetmoused and these tools disagree";
-                    default:
-                        return "yeetmoused unreadable";
-                }
-            }
-            switch (view.problem_code) {
-                case EPROTO:
-                    return "Reboot to load the new driver";
-                case ENOENT:
-                    return "Driver not loaded";
-                case EACCES:
-                    return "Not in the yeetmouse group";
-                default:
-                    return "Driver unreadable";
-            }
+            static std::string text;
+            text = Profiles::Backend::ShortProblem(view.problem_code);
+            return text.c_str();
         }
 
         void Refresh(bool force) {
@@ -348,16 +329,39 @@ namespace ProfilesGui {
             Refresh(true);
             if (view.status && view.status->defaultRefused)
                 return "the driver refused it: " + *view.status->defaultRefused;
-            return view.status ? "the driver's parameters could not be written" : view.problem;
+            return view.status ? Profiles::Backend::Active().WriteFailureDetail("Default config") : view.problem;
+        }
+
+        void SyncEditedState(const Parameters &edited) {
+            const Parameters *file = SavedFile();
+            edited_applied = IsLive(edited);
+            edited_saved = file && IsLive(*file);
+            edited_dirty = !file || !edited_saved || Canonical(edited) != Canonical(*file);
+
+            std::optional<Parameters> found;
+            auto cached = applied.find(TargetName());
+            if (edited_applied)
+                found = edited;
+            else if (cached != applied.end() && IsLive(cached->second))
+                found = cached->second;
+            else if (file && edited_saved)
+                found = *file;
+            else if (EditingDefault() && view.parameters && IsLive(*view.parameters))
+                found = view.parameters;
+            std::string text = found ? Canonical(Shown(*found)) : std::string();
+            if (text != live_text) {
+                live_text = text;
+                live = found ? std::optional<Parameters>(Shown(*found)) : std::nullopt;
+                live_version++;
+            }
+            edited_checked = Clock::now();
         }
 
         void MakeLive(const Parameters &params) {
             if (EditingDefault()) {
                 Parameters copy = params;
                 if (!copy.SaveAll()) {
-                    /* The daemon's refusal names the offending value; the
-                     * kernel module's sysfs writes only fail silently. */
-                    auto problem = Profiles::Daemon::ConsumeProblem();
+                    auto problem = Profiles::Backend::Active().ConsumeProblem();
                     throw Profiles::Refused(problem ? *problem : DefaultRefusalReason());
                 }
             } else {
@@ -371,15 +375,18 @@ namespace ProfilesGui {
             Refresh(true);
             const Parameters *file = SavedFile();
             auto cached = applied.find(TargetName());
+            Parameters next_edited;
             if (cached != applied.end() && IsLive(cached->second))
-                load(Shown(cached->second));
+                next_edited = Shown(cached->second);
             else if (file)
-                load(Shown(*file));
+                next_edited = Shown(*file);
             else if (EditingDefault() && view.parameters)
-                load(*view.parameters);
+                next_edited = *view.parameters;
             else
                 throw Profiles::Refused(EditingDefault() ? view.defaults_problem
                                                          : "profile \"" + target + "\" cannot be read");
+            load(next_edited);
+            SyncEditedState(next_edited);
         }
 
         void RequestSwitch(const std::string &target, const Load &load, std::optional<Parameters> curve = std::nullopt) {
@@ -446,6 +453,31 @@ namespace ProfilesGui {
                     "minTime=" + DriverHelper::FormatDriverNumber(line.minTime),
                     "maxTime=" + DriverHelper::FormatDriverNumber(line.maxTime),
                     std::string("fixedTime=") + (line.fixedTime ? "1" : "0")};
+        }
+
+        void AssignConnectedMice(const std::string &profile) {
+            if (!view.defaults) {
+                Message(view.defaults_problem);
+                return;
+            }
+            if (!view.status)
+                return;
+            try {
+                Profiles::SetupLock lock(Profiles::Root);
+                std::vector<Profiles::DeviceLine> lines = Profiles::LoadDevicesFile(Profiles::Root);
+                for (const Profiles::LiveMouse &mouse : view.status->mice) {
+                    if (mouse.disabled || mouse.claimed)
+                        continue;
+                    const Profiles::DeviceLine *own = FileLine(mouse.vendor, mouse.product);
+                    lines = Profiles::AssignDevice(
+                        Profiles::Root, *view.defaults, mouse.vendor, mouse.product, profile,
+                        own && !own->disabled() ? LineSettings(*own) : std::vector<std::string>{});
+                }
+                ApplyDevices(lines);
+            } catch (const Profiles::Refused &refused) {
+                Message(refused.what());
+            }
+            Refresh(true);
         }
 
         void TouchpadMenu(const Profiles::ConnectedMouse &mouse, const std::string &id) {
@@ -549,28 +581,7 @@ namespace ProfilesGui {
         Clock::time_point now = Clock::now();
         if (now - edited_checked < std::chrono::milliseconds(100))
             return;
-        edited_checked = now;
-        const Parameters *file = SavedFile();
-        edited_applied = IsLive(edited);
-        edited_saved = file && IsLive(*file);
-        edited_dirty = !file || !edited_saved || Canonical(edited) != Canonical(*file);
-
-        std::optional<Parameters> found;
-        auto cached = applied.find(TargetName());
-        if (edited_applied)
-            found = edited;
-        else if (cached != applied.end() && IsLive(cached->second))
-            found = cached->second;
-        else if (file && edited_saved)
-            found = *file;
-        else if (EditingDefault() && view.parameters && IsLive(*view.parameters))
-            found = view.parameters;
-        std::string text = found ? Canonical(Shown(*found)) : std::string();
-        if (text != live_text) {
-            live_text = text;
-            live = found ? std::optional<Parameters>(Shown(*found)) : std::nullopt;
-            live_version++;
-        }
+        SyncEditedState(edited);
     }
 
     const std::optional<Parameters> &Live() {
@@ -612,6 +623,7 @@ namespace ProfilesGui {
             Message(std::string("Not applied: ") + refused.what());
         }
         Refresh(true);
+        SyncEditedState(edited);
     }
 
     void SaveEdited(const Parameters &edited) {
@@ -632,6 +644,7 @@ namespace ProfilesGui {
             Message(std::string("Not saved: ") + refused.what());
         }
         Refresh(true);
+        SyncEditedState(edited);
     }
 
     void ResetEdited(const Load &load) {
@@ -649,8 +662,10 @@ namespace ProfilesGui {
             Message(std::string("The saved version is back on screen, but the driver did not take it: ") +
                     refused.what());
         }
-        load(Shown(saved));
+        Parameters shown = Shown(saved);
+        load(shown);
         Refresh(true);
+        SyncEditedState(shown);
     }
 
     void StatusBar(const std::string &edit_problem) {
@@ -675,10 +690,11 @@ namespace ProfilesGui {
         if (!view.status) {
             item(Warning, ShortProblem(), view.problem);
         } else {
-            const bool daemon = Profiles::Daemon::Active();
-            item(Good, daemon ? "Userspace daemon live" : "Kernel driver live",
-                 daemon ? "yeetmoused answers on its socket and reports its settings"
-                        : "The kernel driver is loaded and reports its settings");
+            const Profiles::Backend::Info backend = Profiles::Backend::Describe();
+            item(Good, backend.status_label, backend.status_tip);
+            std::string active_label = "Editing: " + (EditingDefault() ? std::string("Default") : editing_profile);
+            item(Muted, active_label,
+                 "Currently open in the editor; assign mice under Devices or 'Use on connected mice'");
             if (!view.status->claims.empty())
                 item(Notice, "Game running: " + view.status->claims.back(),
                      "Its profile drives every mouse until the game exits");
@@ -902,8 +918,28 @@ namespace ProfilesGui {
             const char *state = !loaded         ? "Not in the driver"
                                 : !edited_applied ? "Edited"
                                 : edited_dirty  ? "Applied, not saved"
-                                                : "Saved";
+                                                : "Matches saved file";
             ImGui::TextDisabled("%s", state);
+            if (!EditingDefault()) {
+                std::size_t active_mice = 0;
+                std::size_t matching_mice = 0;
+                for (const Profiles::LiveMouse &mouse : view.status->mice) {
+                    if (mouse.disabled || mouse.claimed)
+                        continue;
+                    active_mice++;
+                    if (mouse.profile == editing_profile)
+                        matching_mice++;
+                }
+                if (active_mice > 0 && matching_mice == active_mice) {
+                    ImGui::TextColored(Good, "Active on connected mice");
+                } else if (active_mice > 0) {
+                    ImGui::TextColored(Notice, matching_mice ? "Active on some mice" : "Not on active mice");
+                    if (ImGui::Button("Use on connected mice", {-1, 0}))
+                        AssignConnectedMice(editing_profile);
+                    ImGui::SetItemTooltip(
+                        "Switch all connected mice to this profile in devices.conf and the driver");
+                }
+            }
         }
 
         if (ImGui::Button("Save as new profile...", {-1, 0})) {
