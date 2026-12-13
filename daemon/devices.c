@@ -27,20 +27,20 @@ static struct yeetmouse_device *g_devices;
 static bool g_udev_written;
 static bool g_udev_warned;
 
-/* Nodes the last rescans could not open yet: udev restamps a new event
- * node's mode a moment after it appears, so a denial is retried on every
- * rescan and logged once, not every second. */
-static char g_denied[YEETMOUSE_MAX_DEVICES][64];
-static int g_denied_count;
+/* Nodes already reported: udev restamps a new event node's mode a moment
+ * after it appears, another client may hold a grab, and /dev/uinput may be
+ * unreachable — every one of those is retried on each rescan, and each is
+ * worth exactly one line of log per node, not one line per second. */
+static char g_noted[YEETMOUSE_MAX_DEVICES][64];
+static int g_noted_count;
 
-static bool denied_known(const char *node) {
-    for (int i = 0; i < g_denied_count; i++)
-        if (strcmp(g_denied[i], node) == 0)
+static bool already_noted(const char *node) {
+    for (int i = 0; i < g_noted_count; i++)
+        if (strcmp(g_noted[i], node) == 0)
             return true;
-    if (g_denied_count < YEETMOUSE_MAX_DEVICES) {
-        snprintf(g_denied[g_denied_count], 64, "%s", node);
-        g_denied_count++;
-        return false;
+    if (g_noted_count < YEETMOUSE_MAX_DEVICES) {
+        snprintf(g_noted[g_noted_count], 64, "%s", node);
+        g_noted_count++;
     }
     return false;
 }
@@ -98,13 +98,14 @@ static bool read_id_file(const char *path, unsigned *value) {
     return true;
 }
 
-/* Walks the sysfs parents of the input device. Reports whether any parent is
- * on the HID bus - the kernel handler's test for accepting a device - and
- * records the receiver id when a parent reports a different vendor:product
- * than the device itself, the way driver.c's trace_device_path does for
- * wireless mice paired through a receiver. */
+/* Walks the sysfs parents of the input device. Reports whether a parent is
+ * on the HID bus - the kernel handler's test for accepting a device, read
+ * here from the subsystem symlink that names a device's bus - and records
+ * the receiver id when a parent reports a different vendor:product than the
+ * device itself, the way driver.c's trace_device_path does for wireless
+ * mice paired through a receiver. */
 static void trace_parents(const char *node, const struct input_id *id, bool *hid, struct yeetmouse_device *device) {
-    char link[PATH_MAX], path[PATH_MAX], parent[PATH_MAX];
+    char link[PATH_MAX], path[PATH_MAX], parent[PATH_MAX], subsystem[PATH_MAX];
     const char *base = strrchr(node, '/');
 
     base = base ? base + 1 : node;
@@ -115,7 +116,8 @@ static void trace_parents(const char *node, const struct input_id *id, bool *hid
         unsigned vendor = 0, product = 0;
         char vfile[PATH_MAX], pfile[PATH_MAX];
 
-        if (strstr(path, "/hid/"))
+        snprintf(link, sizeof(link), "%s/subsystem", path);
+        if (realpath(link, subsystem) != NULL && strcmp(subsystem, "/sys/bus/hid") == 0)
             *hid = true;
         snprintf(vfile, sizeof(vfile), "%s/id/vendor", path);
         snprintf(pfile, sizeof(pfile), "%s/id/product", path);
@@ -188,14 +190,16 @@ static void find_mirror_node(struct yeetmouse_device *device, const char *sysnam
         }
         closedir(dir);
     }
-    yeetmouse_log("cannot find the event node of the mirror of %s", device->node);
+    if (!already_noted(device->node))
+        yeetmouse_log("cannot find the event node of the mirror of %s", device->node);
 }
 
 /* Creates the virtual device that re-emits the mouse: an exact capability
  * copy under the name of the physical device, so per-device configuration in
  * KWin and libinput keeps applying, with the generic uinput identity that
- * makes a loaded yeetmouse kernel module skip it. */
-static bool create_mirror(struct yeetmouse_device *device) {
+ * makes a loaded yeetmouse kernel module skip it. A failure fills `problem`
+ * with the reason for the caller to report once. */
+static bool create_mirror(struct yeetmouse_device *device, char *problem, size_t problem_size) {
     struct uinput_setup setup = {.id = {.bustype = BUS_VIRTUAL,
                                         .vendor = YEETMOUSE_VIRTUAL_VENDOR,
                                         .product = YEETMOUSE_VIRTUAL_PRODUCT,
@@ -204,21 +208,23 @@ static bool create_mirror(struct yeetmouse_device *device) {
     int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
 
     if (fd < 0) {
-        yeetmouse_log("cannot open /dev/uinput for %s: %s", device->node, strerror(errno));
+        snprintf(problem, problem_size, "cannot open /dev/uinput: %s", strerror(errno));
         return false;
     }
     snprintf(setup.name, sizeof(setup.name), "%s", device->name);
     mirror_bits(device->dev, fd);
     if (ioctl(fd, UI_DEV_SETUP, &setup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
-        yeetmouse_log("cannot create the mirror of %s: %s", device->node, strerror(errno));
+        snprintf(problem, problem_size, "cannot create the mirror: %s", strerror(errno));
         close(fd);
         return false;
     }
-    if (ioctl(fd, UI_GET_SYSNAME(sizeof(sysname)), sysname) < 0 || sysname[0] == '\0')
-        yeetmouse_log("the mirror of %s reports no sysfs name; it will not be told apart from a real device",
-                      device->node);
-    else
+    if (ioctl(fd, UI_GET_SYSNAME(sizeof(sysname)), sysname) < 0 || sysname[0] == '\0') {
+        if (!already_noted(device->node))
+            yeetmouse_log("the mirror of %s reports no sysfs name; it will not be told apart from a real device",
+                          device->node);
+    } else {
         find_mirror_node(device, sysname);
+    }
     device->uinput_fd = fd;
     return true;
 }
@@ -252,17 +258,14 @@ static struct yeetmouse_device *adopt(const char *node) {
     device->uinput_fd = -1; /* 0 is stdin; destroy_device must not touch it */
     device->fd = open(node, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (device->fd < 0) {
-        if (errno == EACCES || errno == EPERM) {
-            if (!denied_known(node))
-                yeetmouse_log("cannot open %s yet: %s; the periodic rescan will retry", node, strerror(errno));
-        } else {
-            yeetmouse_log("cannot open %s: %s", node, strerror(errno));
-        }
+        if (!already_noted(node))
+            yeetmouse_log("cannot open %s: %s; the periodic rescan will retry", node, strerror(errno));
         free(device);
         return NULL;
     }
     if (libevdev_new_from_fd(device->fd, &device->dev) < 0) {
-        yeetmouse_log("cannot read the capabilities of %s", node);
+        if (!already_noted(node))
+            yeetmouse_log("cannot read the capabilities of %s; the periodic rescan will retry", node);
         close(device->fd);
         free(device);
         return NULL;
@@ -274,13 +277,14 @@ static struct yeetmouse_device *adopt(const char *node) {
     if (!mouse_capable(device->dev)) {
         if (libevdev_has_event_type(device->dev, EV_REL) &&
             libevdev_has_event_code(device->dev, EV_REL, REL_X) &&
-            libevdev_has_event_code(device->dev, EV_REL, REL_Y))
+            libevdev_has_event_code(device->dev, EV_REL, REL_Y) && !already_noted(node))
             yeetmouse_log("skipping %s \"%s\": it has no left mouse button", node, device->name);
         destroy_device(device);
         return NULL;
     }
     if (ioctl(device->fd, EVIOCGID, &id) < 0) {
-        yeetmouse_log("cannot read the id of %s", node);
+        if (!already_noted(node))
+            yeetmouse_log("cannot read the id of %s; the periodic rescan will retry", node);
         destroy_device(device);
         return NULL;
     }
@@ -298,14 +302,20 @@ static struct yeetmouse_device *adopt(const char *node) {
     }
 
     if (libevdev_grab(device->dev, LIBEVDEV_GRAB) < 0) {
-        yeetmouse_log("cannot grab %s \"%s\": %s; another client holds it", node, device->name, strerror(errno));
+        if (!already_noted(node))
+            yeetmouse_log("cannot grab %s \"%s\": %s; the periodic rescan will retry", node, device->name,
+                          strerror(errno));
         destroy_device(device);
         return NULL;
     }
-    if (!create_mirror(device)) {
+    char problem[160];
+
+    if (!create_mirror(device, problem, sizeof(problem))) {
         /* Without a mirror the grabbed mouse would emit nothing at all, so
          * leave it to libinput instead. */
-        yeetmouse_log("%s \"%s\" stays with libinput: its mirror failed", node, device->name);
+        if (!already_noted(node))
+            yeetmouse_log("%s \"%s\" stays with libinput: %s; the periodic rescan will retry", node, device->name,
+                          problem);
         destroy_device(device);
         return NULL;
     }

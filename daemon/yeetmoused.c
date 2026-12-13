@@ -638,13 +638,9 @@ int main(int argc, char **argv) {
         struct yeetmouse_device *device_slots[MAX_POLLS];
         int nfds = 0, ready;
 
-        /* The wake pipe and the server first, then the devices, then the
-         * clients, and the hotplug watch last: a rescan frees devices, so it
-         * must run after every device slot of this round has been used. */
-        polls[nfds].fd = g_wake_fd[0];
-        polls[nfds].events = POLLIN;
-        polls[nfds].revents = 0;
-        device_slots[nfds++] = NULL;
+        /* The server first, then the devices, then the clients; the hotplug
+         * watch and the wake pipe last: a rescan frees devices, so both must
+         * run after every device slot of this round has been used. */
         polls[nfds].fd = g_server_fd;
         polls[nfds].events = POLLIN;
         polls[nfds].revents = 0;
@@ -667,6 +663,10 @@ int main(int argc, char **argv) {
             polls[nfds].revents = 0;
             device_slots[nfds++] = NULL;
         }
+        polls[nfds].fd = g_wake_fd[0];
+        polls[nfds].events = POLLIN;
+        polls[nfds].revents = 0;
+        device_slots[nfds++] = NULL;
 
         ready = poll(polls, nfds, 1000);
         if (ready < 0) {
