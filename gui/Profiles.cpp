@@ -148,7 +148,9 @@ namespace Profiles {
                 const char *bytes = static_cast<const char *>(buffer);
 
                 while (length) {
-                    ssize_t sent = write(fd, bytes, length);
+                    /* MSG_NOSIGNAL: a daemon that went away is an error to
+                     * report, not a signal that kills the client. */
+                    ssize_t sent = send(fd, bytes, length, MSG_NOSIGNAL);
                     if (sent < 0) {
                         if (errno == EINTR)
                             continue;

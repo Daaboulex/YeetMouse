@@ -488,9 +488,16 @@ static void feed_connection(struct connection *conn) {
             if (conn->filled < YEETMOUSE_IPC_HEADER_SIZE)
                 break;
             memcpy(&header, conn->buffer, sizeof(header));
-            if (header.version != YEETMOUSE_IPC_VERSION || header.command >= YEETMOUSE_IPC_COMMAND_COUNT ||
-                header.length > YEETMOUSE_IPC_MAX_PAYLOAD) {
+            /* A version or framing the daemon cannot recover from ends the
+             * connection; an unknown command only ends that request, so the
+             * client can carry on with the next one. */
+            if (header.version != YEETMOUSE_IPC_VERSION) {
                 reply_errno(conn, -EPROTO, "the client does not speak this daemon's protocol");
+                close_connection(conn);
+                return;
+            }
+            if (header.length > YEETMOUSE_IPC_MAX_PAYLOAD) {
+                reply_errno(conn, -EMSGSIZE, NULL);
                 close_connection(conn);
                 return;
             }
