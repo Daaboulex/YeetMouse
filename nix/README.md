@@ -36,8 +36,8 @@ in your `flake.nix` file.
 ```
 
 This will expose a new `hardware.yeetmouse` configuration option in your NixOS system's `config`,
-which you can use to install the `yeetmouse` driver, `yeetmousectl`, the GUI, and a service that
-applies your settings whenever the driver loads.
+which you can use to install `yeetmoused`, `yeetmousectl`, the GUI, and a service that
+applies your settings whenever the system loads.
 
 ```nix
 {
@@ -47,6 +47,26 @@ applies your settings whenever the driver loads.
   };
 }
 ```
+
+### The userspace and kernel backends
+
+`hardware.yeetmouse.backend` picks the implementation, and defaults to `"userspace"`:
+
+- `"userspace"` runs `yeetmoused`, a daemon that grabs the mice with `EVIOCGRAB`,
+  applies the same acceleration engine to their packets and re-emits the result
+  through uinput mirrors. It builds no kernel module, so it works on locked-down
+  and anti-cheat kernels that refuse out-of-tree modules. The daemon writes
+  `LIBINPUT_IGNORE_DEVICE` rules for the mice it owns, so KDE Plasma and libinput
+  do not act on the raw devices as well; the virtual devices keep their tags and
+  stay visible to libinput, where your usual pointer settings apply.
+- `"kernel"` loads the `yeetmouse-driver` module instead, which filters the mice
+  inside the input core. It needs the module to build against your kernel and to
+  be accepted by it.
+
+Both backends read the same `/etc/yeetmouse` configuration, the same profiles and
+the same `devices.conf`, and both are configured with `yeetmousectl` and the GUI.
+Switching backends is a rebuild; the mice keep working through whichever backend
+remains.
 
 Then, rebuild and switch into your new system (using `nixos-rebuild`). After a reboot, the
 `yeetmouse` driver should be loaded for your connected mouse with the parameters you specified.
@@ -131,31 +151,36 @@ it adds the `yeetmouse.overlays.default` overlay.
 }
 ```
 
-This will only add a `pkgs.yeetmouse` package to your NixOS system configuration, and all further setup
-needs to be done manually. Check the `module.nix` if you're unsure of how to use the `yeetmouse` package
-manually.
+This will add the `pkgs.yeetmouse` package (the daemon, the tools and the GUI) and the
+optional `pkgs.yeetmouse-driver` kernel module to your NixOS system configuration, and all
+further setup needs to be done manually. Check the `module.nix` if you're unsure of how to
+use the packages manually.
 
 ```nix
 { pkgs, config, ... }:
 
-let
-  yeetmouse = pkgs.yeetmouse.override { inherit (config.boot.kernelPackages) kernel; };
-in {
-  # This installs the yeetmouse kernel module:
-  boot.extraModulePackages = [ yeetmouse ];
-  # This loads the yeetmouse kernel module at boot:
-  boot.kernelModules = [ "yeetmouse" ];
-  # This installs the yeetmouse GUI CLI package:
-  environment.systemPackages = [ yeetmouse ];
+{
+  # The userspace package: yeetmoused, yeetmousectl and the GUI:
+  environment.systemPackages = [ pkgs.yeetmouse ];
+
+  # For the kernel backend instead of the daemon, add the module and its
+  # udev rule (the overlay builds it against pkgs.linuxPackages.kernel;
+  # .override { inherit (config.boot.kernelPackages) kernel; } picks
+  # another kernel):
+  # boot.extraModulePackages = [ pkgs.yeetmouse-driver ];
+  # boot.kernelModules = [ "yeetmouse" ];
+  # services.udev.extraRules = ''
+  #   ACTION=="add", SUBSYSTEM=="misc", KERNEL=="yeetmouse", GROUP="yeetmouse", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="yeetmouse.service"
+  # '';
 }
 ```
 
-The package alone applies no settings. The udev rule and `yeetmouse.service` that do are in `module.nix`.
+The packages alone apply no settings. The udev rules and the `yeetmoused.service` and
+`yeetmouse.service` units that do are in `module.nix`.
 
-Since the `pkgs.yeetmouse` package contains a kernel module, it'll be built against a specific version
-of the Linux kernel. By default this will be `pkgs.linuxPackages.kernel`, the default version in nixpkgs.
-To override this, `.override { inherit (config.boot.kernelPackages) kernel; }` is called in the example
-above to use the selected kernel for your NixOS system instead.
+`pkgs.yeetmouse` builds no kernel module and works on any kernel. The optional
+`pkgs.yeetmouse-driver` is built against a specific version of the Linux kernel; by
+default that is `pkgs.linuxPackages.kernel`, the default version in nixpkgs.
 
 ## Flake Builds
 

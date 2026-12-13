@@ -466,17 +466,35 @@ let
       };
   };
 
-  yeetmouse = pkgs.callPackage ./package.nix {
+  yeetmouse = pkgs.callPackage ./package.nix { inherit shortRev; };
+  yeetmouse-driver = pkgs.callPackage ./driver.nix {
     inherit (config.boot.kernelPackages) kernel;
     inherit shortRev;
   };
+  kernelBackend = cfg.backend == "kernel";
 in
 {
   options.hardware.yeetmouse = {
     enable = mkOption {
       type = types.bool;
       default = false;
-      description = "Enable yeetmouse kernel module to add configurable mouse acceleration";
+      description = "Enable yeetmouse to add configurable mouse acceleration";
+    };
+
+    backend = mkOption {
+      type = types.enum [
+        "userspace"
+        "kernel"
+      ];
+      default = "userspace";
+      description = ''
+        Which implementation applies the acceleration. "userspace" runs
+        yeetmoused, which grabs the mice and re-emits accelerated packets
+        through virtual devices; it works on kernels that refuse out-of-tree
+        modules and on locked-down or anti-cheat kernels. "kernel" loads the
+        yeetmouse module instead, which filters the mice inside the input
+        core; it needs the module to build against the running kernel.
+      '';
     };
 
     sensitivity =
@@ -731,7 +749,11 @@ in
         PATH=${makeBinPath [ pkgs.coreutils ]}
         install -d -m 2775 -g yeetmouse /etc/yeetmouse /etc/yeetmouse/profiles
         ${yeetmouse}/bin/yeetmousectl setup /etc --seed ${etc}/yeetmouse
-        chgrp yeetmouse ${parameterBasePath}/*
+        ${
+          optionalString kernelBackend ''
+            chgrp yeetmouse ${parameterBasePath}/*
+          ''
+        }
       '';
     in
     {
@@ -743,17 +765,43 @@ in
           message = "hardware.yeetmouse.profiles: a name uses letters, digits, '.', '_' or '-', starts with a letter or digit, has at most 31 characters and is not \"disabled\"";
         }
       ];
-      boot.extraModulePackages = [ yeetmouse ];
-      boot.kernelModules = [ "yeetmouse" ];
-      environment.systemPackages = [ yeetmouse ];
+      boot.extraModulePackages = optionals kernelBackend [ yeetmouse-driver ];
+      boot.kernelModules =
+        optionals (cfg.backend == "userspace") [ "uinput" ] ++ optionals kernelBackend [ "yeetmouse" ];
+      environment.systemPackages = [ yeetmouse ] ++ optionals kernelBackend [ yeetmouse-driver ];
       users.groups.yeetmouse = { };
-      services.udev.extraRules = ''
-        ACTION=="add", SUBSYSTEM=="misc", KERNEL=="yeetmouse", GROUP="yeetmouse", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="yeetmouse.service"
-      '';
+      services.udev.extraRules =
+        optionalString kernelBackend ''
+          ACTION=="add", SUBSYSTEM=="misc", KERNEL=="yeetmouse", GROUP="yeetmouse", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="yeetmouse.service"
+        ''
+        + optionalString (cfg.backend == "userspace") ''
+          # The daemon owns the mice: give it (and any manual, non-root run)
+          # the uinput mirror and the mouse event nodes. The daemon writes
+          # LIBINPUT_IGNORE_DEVICE rules for the mice it grabbed, so Plasma
+          # and libinput do not act on the raw devices as well; the virtual
+          # devices keep their own tags and stay visible to libinput.
+          KERNEL=="uinput", GROUP="yeetmouse", MODE="0660"
+          SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", GROUP="yeetmouse", MODE="0660"
+        '';
+      systemd.services.yeetmoused = mkIf (cfg.backend == "userspace") {
+        description = "YeetMouse userspace acceleration daemon";
+        after = [
+          "systemd-udevd.service"
+          "systemd-modules-load.service"
+        ];
+        wants = [ "dev-uinput.device" ];
+        serviceConfig = {
+          Type = "simple";
+          ExecStart = "${yeetmouse}/bin/yeetmoused --socket /run/yeetmouse.sock";
+          Restart = "on-failure";
+          RestartSec = "1s";
+        };
+      };
       systemd.services.yeetmouse = {
         description = "Apply YeetMouse configuration, profiles and devices";
-        bindsTo = [ "dev-yeetmouse.device" ];
-        after = [ "dev-yeetmouse.device" ];
+        bindsTo = optionals kernelBackend [ "dev-yeetmouse.device" ];
+        after = [ "dev-yeetmouse.device" ] ++ optionals (cfg.backend == "userspace") [ "yeetmoused.service" ];
+        requires = optionals (cfg.backend == "userspace") [ "yeetmoused.service" ];
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;

@@ -3,10 +3,12 @@
   makeDesktopItem,
   pkgs,
   stdenv,
-  kernel,
   shortRev ? "dev",
 }:
 
+# The userspace package: yeetmoused (the daemon that grabs the mice and
+# accelerates their packets), yeetmousectl and the GUI. It needs no kernel
+# and compiles no out-of-tree module; the kernel module lives in driver.nix.
 stdenv.mkDerivation rec {
   pname = "yeetmouse";
   version = shortRev;
@@ -18,53 +20,46 @@ stdenv.mkDerivation rec {
   setSourceRoot = "export sourceRoot=$(pwd)/source";
   nativeBuildInputs =
     with pkgs;
-    kernel.moduleBuildDependencies
-    ++ [
+    [
       pkg-config
       makeWrapper
       autoPatchelfHook
       copyDesktopItems
     ];
-  buildInputs = [
-    stdenv.cc.cc.lib
-    pkgs.glfw3
-  ];
-
-  makeFlags =
-    let
-      kernelBuild = "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build";
-    in
-    kernel.commonMakeFlags
-    ++ [
-      "KBUILD_OUTPUT=${kernelBuild}"
-      "-C"
-      kernelBuild
-      "M=$(sourceRoot)/driver"
+  buildInputs =
+    with pkgs;
+    [
+      stdenv.cc.cc.lib
+      glfw3
+      libGL
+      libevdev
     ];
 
-  LD_LIBRARY_PATH = "/run/opengl-driver/lib:${lib.makeLibraryPath buildInputs}";
-
-  postBuild = ''
-    make "-j$NIX_BUILD_CORES" -C $sourceRoot/tools/yeetmousectl "CC=$CC" "CXX=$CXX"
-    make "-j$NIX_BUILD_CORES" -C $sourceRoot/gui "CC=$CC" "CXX=$CXX"
+  buildPhase = ''
+    runHook preBuild
+    make -j$NIX_BUILD_CORES -C $sourceRoot/daemon CC=$CC
+    make -j$NIX_BUILD_CORES -C $sourceRoot/tools/yeetmousectl CC=$CC CXX=$CXX
+    make -j$NIX_BUILD_CORES -C $sourceRoot/gui CC=$CC CXX=$CXX
+    runHook postBuild
   '';
 
-  postInstall =
+  installPhase =
     let
       PATH = [ pkgs.zenity ];
     in
     /* sh */ ''
+      runHook preInstall
+      install -Dm755 $sourceRoot/daemon/yeetmoused $out/bin/yeetmoused
       install -Dm755 $sourceRoot/tools/yeetmousectl/yeetmousectl $out/bin/yeetmousectl
       install -Dm755 $sourceRoot/gui/YeetMouseGui $out/bin/yeetmouse
       wrapProgram $out/bin/yeetmouse \
         --prefix PATH : ${lib.makeBinPath PATH}
       install -Dm644 $sourceRoot/media/yeetmouse.png \
         $out/share/icons/hicolor/256x256/apps/yeetmouse.png
+      runHook postInstall
     '';
 
-  buildFlags = [ "modules" ];
-  installFlags = [ "INSTALL_MOD_PATH=${placeholder "out"}" ];
-  installTargets = [ "modules_install" ];
+  LD_LIBRARY_PATH = "/run/opengl-driver/lib:${lib.makeLibraryPath buildInputs}";
 
   desktopItems = [
     (makeDesktopItem {

@@ -10,7 +10,11 @@
     let
       inherit (inputs.nixpkgs) lib;
       shortRev = if (self ? shortRev) then self.shortRev else self.dirtyRev;
+      # The userspace package needs no kernel; only the optional module does.
       packageInputs = pkgs: {
+        inherit shortRev;
+      };
+      driverInputs = pkgs: {
         inherit shortRev;
         inherit (pkgs.linuxPackages) kernel;
       };
@@ -20,6 +24,7 @@
       ];
       overlay = final: prev: {
         yeetmouse = final.callPackage ./package.nix (packageInputs final);
+        yeetmouse-driver = final.callPackage ./driver.nix (driverInputs final);
       };
     in
     {
@@ -32,7 +37,9 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
+          default = pkgs.callPackage ./package.nix (packageInputs pkgs);
           yeetmouse = pkgs.callPackage ./package.nix (packageInputs pkgs);
+          yeetmouse-driver = pkgs.callPackage ./driver.nix (driverInputs pkgs);
         }
       );
       devShells = eachSystem (
@@ -49,8 +56,8 @@
               clang
               lld
               glfw
-              libevdev
               libGL
+              libevdev
               libxkbcommon
               wayland
               zenity
